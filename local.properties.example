@@ -1,0 +1,4 @@
+# Presage Technologies SmartSpectra SDK API Key
+# Obtain an API key from https://physiology.presagetech.com
+# For local evaluation only. Client-embedded keys should not be considered secure secret vaults.
+PRESAGE_API_KEY=YOUR_PRESAGE_API_KEY_HERE

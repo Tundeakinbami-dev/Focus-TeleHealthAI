@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.focustelehealth.app.SafetyAssessmentTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-24T07:38:20" hostname="CL2-T2-S11" time="0.003">
+  <properties/>
+  <testcase name="normalVitalsProduceStandardRangeStatus" classname="com.focustelehealth.app.SafetyAssessmentTest" time="0.001"/>
+  <testcase name="outOfRangeVitalsTriggerInformationalAttention" classname="com.focustelehealth.app.SafetyAssessmentTest" time="0.001"/>
+  <testcase name="criticalSymptomsTriggerImmediateEmergencyAdvice" classname="com.focustelehealth.app.SafetyAssessmentTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

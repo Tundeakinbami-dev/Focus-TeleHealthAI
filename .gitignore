@@ -1,0 +1,21 @@
+# Android / Gradle
+*.iml
+.gradle
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.aab
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services & secrets
+google-services.json
+app-check-debug-token.txt
+*.key

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary_sky_blue">#0284C7</color>
+    <color name="secondary_sky_blue">#38BDF8</color>
+    <color name="slate_dark">#0F172A</color>
+    <color name="slate_muted">#64748B</color>
+    <color name="surface_white">#FFFFFF</color>
+    <string name="app_name">Focus Telehealth AI</string>
+    <string name="app_tagline">Privacy-First Wellbeing Intelligence</string>
+    <style name="Theme.FocusTelehealthAI" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
