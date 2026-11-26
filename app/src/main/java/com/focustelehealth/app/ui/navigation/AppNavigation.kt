@@ -288,7 +288,6 @@ fun AppNavigation(
                             onStopScan = { sensorManager.stopScanning() },
                             onLoadDemoVitals = { sensorManager.loadDemoVitals() },
                             onClearDemoData = { sensorManager.clearDemoData() },
-                            onManualSpo2Change = { sensorManager.setManualSpo2(it) },
                             onSelectScanDuration = { sensorManager.setScanDurationSeconds(it) },
                             onExplainMetric = { title, valStr, unit, conf ->
                                 triggerExplainAndAct(title, valStr, unit, conf)

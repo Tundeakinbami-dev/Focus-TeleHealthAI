@@ -12,7 +12,6 @@ data class MeasurementEntity(
     val pulseBpm: Int?,
     val hrvRmssdMs: Int?,
     val breathingRateBpm: Int?,
-    val manualSpo2Pct: Int?,
     val confidencePct: Int?,
     val timestamp: Long,
     val isDemoData: Boolean,

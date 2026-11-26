@@ -25,8 +25,7 @@ class SafetyAssessmentTest {
     fun normalVitalsProduceStandardRangeStatus() {
         val result = SafetyAssessment.evaluateVitalsInformational(
             pulseBpm = 72,
-            breathingRateBpm = 16,
-            spo2Pct = 98
+            breathingRateBpm = 16
         )
 
         assertEquals(SafetyAssessment.UrgencyLevel.INFORMATIONAL, result.urgencyLevel)
@@ -37,8 +36,18 @@ class SafetyAssessmentTest {
     fun outOfRangeVitalsTriggerInformationalAttention() {
         val result = SafetyAssessment.evaluateVitalsInformational(
             pulseBpm = 115, // elevated resting pulse
-            breathingRateBpm = 16,
-            spo2Pct = 98
+            breathingRateBpm = 16
+        )
+
+        assertEquals(SafetyAssessment.UrgencyLevel.WARRANTS_ATTENTION, result.urgencyLevel)
+        assertEquals("Informational Attention", result.indicatorBadge)
+    }
+
+    @Test
+    fun outOfRangeBreathingRateTriggersInformationalAttention() {
+        val result = SafetyAssessment.evaluateVitalsInformational(
+            pulseBpm = 72,
+            breathingRateBpm = 28
         )
 
         assertEquals(SafetyAssessment.UrgencyLevel.WARRANTS_ATTENTION, result.urgencyLevel)

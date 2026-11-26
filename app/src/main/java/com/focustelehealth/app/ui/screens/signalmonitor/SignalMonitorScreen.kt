@@ -36,7 +36,6 @@ fun SignalMonitorScreen(
     onStopScan: () -> Unit,
     onLoadDemoVitals: () -> Unit,
     onClearDemoData: () -> Unit,
-    onManualSpo2Change: (Int?) -> Unit,
     onExplainMetric: (title: String, value: String, unit: String, confidence: Int?) -> Unit,
     onSelectScanDuration: (Int) -> Unit = {}
 ) {
@@ -48,7 +47,6 @@ fun SignalMonitorScreen(
         }
     }
 
-    var manualSpo2Input by remember { mutableStateOf(sensorState.latestReading?.manualSpo2Pct?.toString() ?: "") }
     var selectedTraceType by remember { mutableStateOf(WaveformTraceType.PULSE) }
     var userLockedTraceTab by remember { mutableStateOf(false) }
     var showModelCardDetails by remember { mutableStateOf(false) }
@@ -553,45 +551,29 @@ fun SignalMonitorScreen(
 
         item(key = "metrics_row_2") {
             val latest = sensorState.latestReading
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val brVal = latest?.breathingRateBpm?.toString() ?: "--"
-                val brConf = latest?.breathingConfidencePct ?: latest?.confidencePct
-                val brInRange = latest?.breathingRateBpm?.let { it in 4..40 } ?: true
-                val brAttention = latest?.breathingRateBpm != null &&
-                    (latest.breathingStable == false || !brInRange || (brConf ?: 100) < 50)
-                val brStatus = when {
-                    latest?.breathingRateBpm == null -> "No reading yet"
-                    !brInRange -> "Outside 4–40 br/min range"
-                    latest.breathingStable == false -> "Unstable — prop phone still"
-                    (brConf ?: 0) < 50 -> "Window warming up"
-                    else -> "Steady respiratory cycle"
-                }
-                MetricCard(
-                    title = "Breathing Rate",
-                    value = brVal,
-                    unit = "br/min",
-                    icon = Icons.Default.Air,
-                    statusText = brStatus,
-                    isAttention = brAttention,
-                    confidencePct = brConf,
-                    onExplainAndAct = { onExplainMetric("Breathing Rate", brVal, "br/min", brConf) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                val spo2Val = latest?.manualSpo2Pct?.toString() ?: "--"
-                MetricCard(
-                    title = "SpO₂ (Manual)",
-                    value = spo2Val,
-                    unit = "%",
-                    icon = Icons.Default.Speed,
-                    statusText = if (latest?.manualSpo2Pct != null) "Manual / External device" else "Not entered",
-                    onExplainAndAct = { onExplainMetric("Blood Oxygen (SpO₂)", spo2Val, "%", null) },
-                    modifier = Modifier.weight(1f)
-                )
+            val brVal = latest?.breathingRateBpm?.toString() ?: "--"
+            val brConf = latest?.breathingConfidencePct ?: latest?.confidencePct
+            val brInRange = latest?.breathingRateBpm?.let { it in 4..40 } ?: true
+            val brAttention = latest?.breathingRateBpm != null &&
+                (latest.breathingStable == false || !brInRange || (brConf ?: 100) < 50)
+            val brStatus = when {
+                latest?.breathingRateBpm == null -> "No reading yet"
+                !brInRange -> "Outside 4–40 br/min range"
+                latest.breathingStable == false -> "Unstable — prop phone still"
+                (brConf ?: 0) < 50 -> "Window warming up"
+                else -> "Steady respiratory cycle"
             }
+            MetricCard(
+                title = "Breathing Rate",
+                value = brVal,
+                unit = "br/min",
+                icon = Icons.Default.Air,
+                statusText = brStatus,
+                isAttention = brAttention,
+                confidencePct = brConf,
+                onExplainAndAct = { onExplainMetric("Breathing Rate", brVal, "br/min", brConf) },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         // Operating Conditions & Presage Model Cards Reference
@@ -654,53 +636,6 @@ fun SignalMonitorScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // Manual SpO2 Entry Box
-        item(key = "manual_spo2") {
-            OutlinedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.outlinedCardColors(containerColor = BackgroundWhite),
-                border = BorderStroke(1.dp, SurfaceBorder)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Manual SpO₂ Entry",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = "SmartSpectra camera sensing does not provide SpO₂. Enter readings from a fingertip pulse oximeter or certified wearable.",
-                        style = MaterialTheme.typography.labelSmall.copy(color = TextSlateMuted)
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = manualSpo2Input,
-                            onValueChange = { input ->
-                                manualSpo2Input = input
-                                val num = input.toIntOrNull()
-                                if (num in 50..100) {
-                                    onManualSpo2Change(num)
-                                } else if (input.isBlank()) {
-                                    onManualSpo2Change(null)
-                                }
-                            },
-                            placeholder = { Text("e.g. 98", fontSize = 13.sp) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("% SpO₂", fontWeight = FontWeight.Bold, color = TextSlateDark)
                     }
                 }
             }

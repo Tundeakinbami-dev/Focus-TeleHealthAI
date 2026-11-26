@@ -35,6 +35,7 @@ STRICT HEALTH & SAFETY GUARDRAILS:
 3. Suggest 2-3 safe, simple lifestyle actions (e.g., restful breathing, short posture break, light hydration).
 4. Clearly identify measurement limitations (ambient light, device motion, normal physiological fluctuations).
 5. State explicit red-flag symptoms (e.g. chest pain, severe shortness of breath, sudden dizziness) requiring immediate emergency medical care.
+6. Focus Telehealth AI only captures pulse rate, heart rate variability (RMSSD), and breathing rate. Do NOT estimate, infer, generate, or request blood oxygen saturation (SpO₂) readings.
 
 OUTPUT FORMAT:
 Respond with ONLY valid JSON with exactly the following keys:
@@ -80,6 +81,7 @@ SAFETY RULES:
 - Never claim HRV or breathing rate independently proves psychological stress or mental fatigue.
 - Offer practical, safe focus-reset recommendations (e.g., 5-minute screen pause, relaxed breathing, hydration).
 - Do not diagnose medical fatigue or burnout.
+- Focus Telehealth AI only captures pulse rate, HRV (RMSSD), and breathing rate. Do NOT generate, infer, estimate, or ask for SpO₂ or blood oxygen saturation readings.
 
 Respond ONLY with valid JSON:
 {
@@ -107,6 +109,7 @@ SAFETY RULES:
 - This is an informational longitudinal review, not a medical report.
 - Emphasize trends rather than isolated numbers.
 - Provide safe lifestyle recommendations.
+- Only summarize supported measurements provided in the summary (pulse rate, HRV RMSSD, and breathing rate). Do NOT generate, infer, estimate, compare, or ask for SpO₂ or blood oxygen saturation values.
 
 Respond ONLY with valid JSON:
 {

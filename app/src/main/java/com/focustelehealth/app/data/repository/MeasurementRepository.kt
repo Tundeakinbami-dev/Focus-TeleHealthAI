@@ -31,7 +31,6 @@ class MeasurementRepository(
             pulseBpm = reading.pulseBpm,
             hrvRmssdMs = reading.hrvRmssdMs,
             breathingRateBpm = reading.breathingRateBpm,
-            manualSpo2Pct = reading.manualSpo2Pct,
             confidencePct = reading.confidencePct,
             timestamp = reading.timestamp,
             isDemoData = reading.isDemoData

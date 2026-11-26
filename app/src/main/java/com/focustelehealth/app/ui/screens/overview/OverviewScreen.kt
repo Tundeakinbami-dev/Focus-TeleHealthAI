@@ -165,33 +165,17 @@ fun OverviewScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val brVal = latestReading?.breathingRateBpm?.toString() ?: "--"
-                    MetricCard(
-                        title = "Breathing",
-                        value = brVal,
-                        unit = "br/min",
-                        icon = Icons.Default.Air,
-                        statusText = if (latestReading?.breathingRateBpm != null) "Respiratory cadence" else "No recent scan",
-                        confidencePct = latestReading?.confidencePct,
-                        onExplainAndAct = { onExplainMetric("Breathing Rate", brVal, "br/min", latestReading?.confidencePct) },
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    val spo2Val = latestReading?.manualSpo2Pct?.toString() ?: "--"
-                    MetricCard(
-                        title = "SpO₂ (Manual)",
-                        value = spo2Val,
-                        unit = "%",
-                        icon = Icons.Default.Speed,
-                        statusText = if (latestReading?.manualSpo2Pct != null) "User entered" else "External entry",
-                        onExplainAndAct = { onExplainMetric("Blood Oxygen (SpO₂)", spo2Val, "%", null) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                val brVal = latestReading?.breathingRateBpm?.toString() ?: "--"
+                MetricCard(
+                    title = "Breathing",
+                    value = brVal,
+                    unit = "br/min",
+                    icon = Icons.Default.Air,
+                    statusText = if (latestReading?.breathingRateBpm != null) "Respiratory cadence" else "No recent scan",
+                    confidencePct = latestReading?.confidencePct,
+                    onExplainAndAct = { onExplainMetric("Breathing Rate", brVal, "br/min", latestReading?.confidencePct) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 

@@ -13,7 +13,7 @@
 
 ## 1. Project Overview & Problem Statement
 
-Modern individuals frequently track physiological metrics (pulse rate, heart rate variability, respiration cadence, oxygenation) using cameras or wearables. However, users face two compounding challenges:
+Modern individuals frequently track physiological metrics (pulse rate, heart rate variability, and respiration cadence) using cameras or wearables. However, users face two compounding challenges:
 1. **Interpretation Anxiety & Medical Over-Claiming:** Raw physiological numbers lack actionable meaning. Mainstream apps often either provide cold, contextless figures or make unsupported diagnostic claims that induce unnecessary panic.
 2. **Severe Privacy Exposure:** Most generative AI assistants transmit private physiological readings, facial telemetry, and video frames directly to remote cloud servers without user control or transparency.
 
@@ -30,16 +30,14 @@ Modern individuals frequently track physiological metrics (pulse rate, heart rat
 flowchart TD
     subgraph Sensing_Layer["1. Physiological Sensing & Intake"]
         CAM["CameraX Preview"] --> PSS["Presage SmartSpectra SDK 3.4.0\n(breathingMetrics + cardioMetrics)"]
-        DEMO["Demo Vitals Provider\n(74 bpm, 70 ms, 15 br/min, 98%)"]
-        SPO2["Manual SpO₂ Input\n(User / Wearable)"]
+        DEMO["Demo Vitals Provider\n(74 bpm, 70 ms, 15 br/min)"]
         
         PSS --> VSM["VitalsSensorManager\n(Encapsulated StateFlow)"]
         DEMO --> VSM
-        SPO2 --> VSM
     end
 
     subgraph Privacy_Boundary["2. Context & Privacy Boundary (Local Device)"]
-        VSM --> LMC["Local Measurement Context\n(Pulse, HRV, Breathing, SpO₂)"]
+        VSM --> LMC["Local Measurement Context\n(Pulse, HRV, Breathing)"]
         LMC --> VPB["VitalsPromptBuilder\n(Non-Diagnostic Guardrails)"]
         VPB --> LRP["LanguageRoutingPolicy\n& Strict Lock Evaluator"]
     end
@@ -80,7 +78,7 @@ flowchart TD
 The application features five primary navigation destinations built with Material 3:
 
 ### 3.1 Overview
-* **Wellbeing Dashboard:** Real-time pulse, HRV RMSSD, breathing rate, and manual SpO₂ cards with freshness timestamps.
+* **Wellbeing Dashboard:** Real-time pulse, HRV RMSSD, and breathing rate cards with freshness timestamps.
 * **7-Day Longitudinal Trends:** Graphical representation of opt-in historical readings. Never displays fabricated readings.
 * **Generate 7-Day Wellness Summary:** Powered by `InferenceMode.ONLY_IN_CLOUD`. Requires explicit user consent before transmitting minimal summary data to the cloud.
 
@@ -91,7 +89,7 @@ The application features five primary navigation destinations built with Materia
 * *Constraint:* Never claims HRV or respiration independently proves cognitive load, depression, anxiety, or burnout.
 
 ### 3.3 Sentinel Safety
-* **Informational Thresholds:** Configurable visual indicators for pulse (50-100 bpm), breathing rate (10-24 br/min), and SpO₂ (≥ 95%).
+* **Informational Thresholds:** Configurable visual indicators for pulse (50-100 bpm) and breathing rate (10-24 br/min).
 * **Voluntary Symptom Check-In:** User-initiated assessment for acute symptoms (chest pain, severe shortness of breath, dizziness, sudden weakness).
 * **Immediate Emergency Guidance:** Critical red-flag symptoms immediately recommend contacting local emergency medical services without waiting for AI inference.
 * *Constraint:* Not a diagnostic medical device; threshold boundaries are informational reference points, not diagnostic thresholds.
@@ -99,8 +97,7 @@ The application features five primary navigation destinations built with Materia
 ### 3.4 Signal Monitor
 * **Live Camera Preview:** Real-time CameraX preview with Presage SmartSpectra contactless rPPG sensing.
 * **Continuous Metrics:** Live pulse rate, HRV RMSSD, breathing rate, and confidence percentage.
-* **Manual SpO₂ Input:** Explicitly segregated from camera sensing to avoid misleading clinical impressions.
-* **Demo Mode:** "Load Demo Vitals" button loads synthetic vitals (74 bpm, 70 ms, 15 br/min, 98% SpO₂) with a prominent, unmissable `DEMO DATA` badge. Works completely offline without camera permissions or API keys.
+* **Demo Mode:** "Load Demo Vitals" button loads synthetic vitals (74 bpm, 70 ms, 15 br/min) with a prominent, unmissable `DEMO DATA` badge. Works completely offline without camera permissions or API keys.
 * **Explain & Act Action:** Every metric card includes an Explain & Act trigger opening a detailed bottom sheet with actionable lifestyle steps, clinical limitations, red-flag symptoms, and an interactive follow-up question input.
 
 ### 3.5 Privacy Centre
@@ -189,6 +186,9 @@ val hrvRmssd = metrics.cardio?.hrvList?.lastOrNull()
 val breathingRate = metrics.breathing?.rateList?.lastOrNull()
 ```
 
+### Sensing Scope Note
+Focus Telehealth AI only captures physiological metrics supported by Presage SmartSpectra SDK 3.4.0 (pulse rate, HRV RMSSD, and breathing rate). Blood oxygen saturation (SpO₂) is not supported via smartphone camera rPPG and requires separate compatible medical equipment (such as a certified fingertip pulse oximeter).
+
 ### API Key Security Note
 `PRESAGE_API_KEY` is injected via `local.properties` into `BuildConfig` for local evaluation. In client-side Android applications, client-embedded API keys can be extracted. In production environments, client authentication should be mediated via secure OAuth or a trusted backend proxy.
 
@@ -250,7 +250,6 @@ val breathingRate = metrics.breathing?.rateList?.lastOrNull()
    - Pulse: `74 bpm`
    - HRV (RMSSD): `70 ms`
    - Breathing Rate: `15 br/min`
-   - SpO₂: `98%`
    - Prominent `DEMO DATA` badge displayed.
 5. Tap **Explain & Act** on any card to test structured AI response parsing, safety disclaimers, and interactive questions.
 

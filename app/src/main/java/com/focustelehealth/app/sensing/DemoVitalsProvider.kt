@@ -10,7 +10,6 @@ object DemoVitalsProvider {
     const val DEMO_PULSE_BPM = 74
     const val DEMO_HRV_RMSSD_MS = 70
     const val DEMO_BREATHING_RATE_BPM = 15
-    const val DEMO_SPO2_PCT = 98
 
     fun createDemoReading(): VitalsReading {
         val now = System.currentTimeMillis()
@@ -34,7 +33,6 @@ object DemoVitalsProvider {
             pulseBpm = DEMO_PULSE_BPM,
             hrvRmssdMs = DEMO_HRV_RMSSD_MS,
             breathingRateBpm = DEMO_BREATHING_RATE_BPM,
-            manualSpo2Pct = DEMO_SPO2_PCT,
             confidencePct = 95,
             timestamp = now,
             isDemoData = true,

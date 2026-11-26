@@ -42,8 +42,6 @@ class VitalsSensorManager(
     private var metricsJob: Job? = null
     private var startJob: Job? = null
     private var countdownJob: Job? = null
-    @Volatile
-    private var manualSpo2: Int? = null
 
     private val bufferLock = Any()
 
@@ -157,6 +155,14 @@ class VitalsSensorManager(
                     this.apiKey = apiKey
                     imageOutputEnabled = false
                     requestedMetrics = FULL_REQUESTED_METRICS
+                    runCatching {
+                        val currentLogLevel = this::class.java.getMethod("getLogLevel").invoke(this)
+                        val debugLevel = currentLogLevel?.javaClass?.enumConstants?.firstOrNull()
+                        if (debugLevel != null) {
+                            this::class.java.getMethod("setLogLevel", currentLogLevel.javaClass).invoke(this, debugLevel)
+                            Log.d(TAG, "Enabled SmartSpectra diagnostic logLevel=$debugLevel")
+                        }
+                    }
                 }
 
                 // ProcessLifecycleOwner observer registration inside SmartSpectraSdk.initialize requires Main thread
@@ -196,11 +202,18 @@ class VitalsSensorManager(
     }
 
     private fun attachSdkObservers(initializedSdk: SmartSpectraSdk) {
+        initializedSdk.processingStatus.observeForever { procStatus ->
+            Log.d(TAG, "SmartSpectra processingStatus=$procStatus (isScanning=${_sensorState.value.isScanning})")
+        }
+
         initializedSdk.validationStatus.observeForever { validation ->
             if (validation != null && _sensorState.value.isScanning && !_sensorState.value.isDemoMode) {
                 val isOk = validation.code == ValidationCode.OK
                 val codeName = validation.code.name
                 val hint = mapValidationHint(validation.code, validation.hint)
+                if (codeName != currentValidationCodeName) {
+                    Log.d(TAG, "SmartSpectra validationStatus=$codeName rawHint='${validation.hint}' isOk=$isOk")
+                }
 
                 currentValidationOk = isOk
                 currentValidationCodeName = codeName
@@ -578,7 +591,6 @@ class VitalsSensorManager(
                     pulseBpm = if (tick >= ticksPerSecond) simPulse else null,
                     hrvRmssdMs = if (tick >= ticksPerSecond * 2) simHrv else null,
                     breathingRateBpm = if (tick >= ticksPerSecond + 6) simBr else null,
-                    manualSpo2Pct = manualSpo2 ?: 98,
                     confidencePct = confidenceRamp,
                     timestamp = System.currentTimeMillis(),
                     isDemoData = true,
@@ -702,7 +714,6 @@ class VitalsSensorManager(
                 pulseBpm = finalPulse,
                 hrvRmssdMs = finalHrv,
                 breathingRateBpm = finalBr,
-                manualSpo2Pct = manualSpo2 ?: _sensorState.value.latestReading?.manualSpo2Pct,
                 confidencePct = finalConfidence,
                 hrvConfidencePct = finalHrvConf,
                 hrvStable = finalHrvStable,
@@ -715,7 +726,6 @@ class VitalsSensorManager(
                 pulseBpm = finalPulse,
                 hrvRmssdMs = finalHrv,
                 breathingRateBpm = finalBr,
-                manualSpo2Pct = manualSpo2,
                 confidencePct = finalConfidence,
                 hrvConfidencePct = finalHrvConf,
                 hrvStable = finalHrvStable,
@@ -933,9 +943,17 @@ class VitalsSensorManager(
         }
 
         if (shouldLogDiag) {
+            val cardio = if (metrics.hasCardio()) metrics.cardio else null
+            val breathing = if (metrics.hasBreathing()) metrics.breathing else null
             Log.d(
                 TAG,
-                "Live metrics: pulse=$curPulseBpm, br=$curBrBpm, hrv=$effectiveHrvRmssd (native=$curHasNativeHrv, ibi=$isFromWaveformIbi, tracePts=$diagTraceCount)"
+                "Live metrics: pulse=$curPulseBpm, br=$curBrBpm, hrv=$effectiveHrvRmssd " +
+                    "(native=$curHasNativeHrv, ibi=$isFromWaveformIbi, tracePts=$diagTraceCount) " +
+                    "raw=[hasCardio=${metrics.hasCardio()}, prCount=${cardio?.pulseRateCount ?: 0}, " +
+                    "aptCount=${cardio?.arterialPressureTraceCount ?: 0}, hrvCount=${cardio?.hrvCount ?: 0}, " +
+                    "hasBr=${metrics.hasBreathing()}, brCount=${breathing?.rateCount ?: 0}, " +
+                    "brUpperCount=${breathing?.upperTraceCount ?: 0}, brLowerCount=${breathing?.lowerTraceCount ?: 0}, " +
+                    "hasFace=${metrics.hasFace()}, val=$currentValidationCodeName]"
             )
         }
 
@@ -959,7 +977,6 @@ class VitalsSensorManager(
             pulseBpm = curPulseBpm ?: _sensorState.value.latestReading?.pulseBpm,
             hrvRmssdMs = effectiveHrvRmssd ?: _sensorState.value.latestReading?.hrvRmssdMs,
             breathingRateBpm = curBrBpm ?: _sensorState.value.latestReading?.breathingRateBpm,
-            manualSpo2Pct = manualSpo2,
             confidencePct = overallConfidence,
             timestamp = System.currentTimeMillis(),
             isDemoData = false,
@@ -1085,18 +1102,6 @@ class VitalsSensorManager(
                 latestReading = null,
                 processingStatus = "Demo data cleared"
             )
-        }
-    }
-
-    fun setManualSpo2(value: Int?) {
-        manualSpo2 = value
-        _sensorState.update { state ->
-            val current = state.latestReading
-            if (current != null) {
-                state.copy(latestReading = current.copy(manualSpo2Pct = value))
-            } else {
-                state
-            }
         }
     }
 }

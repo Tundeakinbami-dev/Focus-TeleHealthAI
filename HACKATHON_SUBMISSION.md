@@ -32,7 +32,7 @@ Focus Telehealth AI provides:
 * **Verified Runtime Transparency:** Discards guesses. The app queries `response.inferenceSource` directly from the Firebase SDK and updates UI badges and live audit counters in the Privacy Centre.
 * **Language-Aware Routing:** Validates English on-device and routes multilingual requests (Yorùbá, Igbo, Hausa, Pidgin, French, Spanish, German) to cloud models, surfacing honest conflict alerts if the user locks cloud access.
 * **Clinical Health Safety:** Non-diagnostic guardrails prevent claiming that HRV proves mental fatigue or illness; critical symptoms (chest pain, acute shortness of breath) immediately trigger emergency guidance.
-* **Zero-Credential Demo Mode:** Features a prominent **Load Demo Vitals** mode loading clearly tagged synthetic readings (74 bpm, 70 ms HRV, 15 br/min, 98% SpO₂) for offline evaluation.
+* **Zero-Credential Demo Mode:** Features a prominent **Load Demo Vitals** mode loading clearly tagged synthetic readings (74 bpm, 70 ms HRV, 15 br/min) for offline evaluation.
 
 ---
 

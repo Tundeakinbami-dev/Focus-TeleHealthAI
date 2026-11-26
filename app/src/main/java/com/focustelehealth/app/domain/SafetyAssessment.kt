@@ -15,8 +15,7 @@ object SafetyAssessment {
         val lowPulseBpm: Int = 50,
         val highPulseBpm: Int = 100,
         val lowBreathingRate: Int = 10,
-        val highBreathingRate: Int = 24,
-        val lowSpo2Pct: Int = 95
+        val highBreathingRate: Int = 24
     )
 
     enum class UrgencyLevel {
@@ -69,7 +68,6 @@ object SafetyAssessment {
     fun evaluateVitalsInformational(
         pulseBpm: Int?,
         breathingRateBpm: Int?,
-        spo2Pct: Int?,
         thresholds: ThresholdConfig = ThresholdConfig()
     ): AssessmentResult {
         val concerns = mutableListOf<String>()
@@ -82,10 +80,6 @@ object SafetyAssessment {
         if (breathingRateBpm != null) {
             if (breathingRateBpm < thresholds.lowBreathingRate) concerns.add("Breathing rate is below reference ($breathingRateBpm br/min)")
             if (breathingRateBpm > thresholds.highBreathingRate) concerns.add("Breathing rate is elevated ($breathingRateBpm br/min)")
-        }
-
-        if (spo2Pct != null && spo2Pct < thresholds.lowSpo2Pct) {
-            concerns.add("Manual SpO₂ entry is below standard reference ($spo2Pct%)")
         }
 
         return if (concerns.isNotEmpty()) {

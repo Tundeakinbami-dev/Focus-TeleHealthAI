@@ -42,8 +42,7 @@ fun SentinelSafetyScreen(
     val vitalsAssessment = remember(latestReading) {
         SafetyAssessment.evaluateVitalsInformational(
             pulseBpm = latestReading?.pulseBpm,
-            breathingRateBpm = latestReading?.breathingRateBpm,
-            spo2Pct = latestReading?.manualSpo2Pct
+            breathingRateBpm = latestReading?.breathingRateBpm
         )
     }
 
@@ -241,12 +240,6 @@ fun SentinelSafetyScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Breathing Rate Reference", fontSize = 13.sp)
                         Text("10 - 24 br/min", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextSlateDark)
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = SurfaceBorder)
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Manual SpO₂ Reference", fontSize = 13.sp)
-                        Text("≥ 95%", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextSlateDark)
                     }
                 }
             }

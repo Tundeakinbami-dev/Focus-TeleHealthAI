@@ -14,7 +14,6 @@ class DemoVitalsProviderTest {
         assertEquals(74, reading.pulseBpm)
         assertEquals(70, reading.hrvRmssdMs)
         assertEquals(15, reading.breathingRateBpm)
-        assertEquals(98, reading.manualSpo2Pct)
         assertTrue("Demo vitals must be flagged as demo data", reading.isDemoData)
     }
 }
