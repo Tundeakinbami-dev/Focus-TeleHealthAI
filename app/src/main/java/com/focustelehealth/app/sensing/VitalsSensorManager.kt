@@ -52,15 +52,33 @@ class VitalsSensorManager(
     private val allPulseList = mutableListOf<Int>()
     private val stableHrvList = mutableListOf<Int>()
     private val allHrvList = mutableListOf<Int>()
+    private val stableIbiHrvList = mutableListOf<Int>()
+    private val ibiHrvList = mutableListOf<Int>()
     private val stableBrList = mutableListOf<Int>()
     private val allBrList = mutableListOf<Int>()
 
-    // Authentic waveform trace rolling buffers
+    // Authentic waveform trace rolling buffers (short render buffer + full 60s beat-to-beat HRV buffer)
     private val pulseWaveformBuffer = mutableListOf<SignalSample>()
+    private val hrvTraceBuffer = mutableListOf<SignalSample>()
     private val breathingWaveformBuffer = mutableListOf<SignalSample>()
     private var lastPulseTraceTimestamp: Long = Long.MIN_VALUE
     private var lastBreathingTraceTimestamp: Long = Long.MIN_VALUE
     private var lastUiUpdateElapsedMs: Long = 0L
+    private var lastHrvEvalElapsedMs: Long = 0L
+    private var lastStatsLogElapsedMs: Long = 0L
+
+    // Latest cached per-metric fields so intermediate emissions don't wipe prior confidences
+    private var hasNativeSdkHrv: Boolean = false
+    private var latestPulseBpm: Int? = null
+    private var latestPulseConf: Int? = null
+    private var latestPulseStable: Boolean? = null
+    private var latestNativeHrvRmssd: Int? = null
+    private var latestNativeHrvConf: Int? = null
+    private var latestNativeHrvStable: Boolean? = null
+    private var latestIbiEstimate: HrvEstimate? = null
+    private var latestBrBpm: Int? = null
+    private var latestBrConf: Int? = null
+    private var latestBrStable: Boolean? = null
 
     // Track current SDK ValidationStatus without letting timer ticks overwrite warnings
     @Volatile
@@ -80,9 +98,12 @@ class VitalsSensorManager(
     companion object {
         private const val TAG = "VitalsSensorManager"
         const val SCAN_DURATION_SECONDS = 30
+        const val FULL_HRV_SCAN_DURATION_SECONDS = 60
         private const val MAX_PULSE_WAVEFORM_POINTS = 150
+        private const val MAX_HRV_TRACE_POINTS = 1800
         private const val MAX_BREATHING_WAVEFORM_POINTS = 180
         private const val UI_EMIT_MIN_INTERVAL_MS = 66L // ~15 Hz smooth UI updates without main-thread saturation
+        private const val HRV_EVAL_INTERVAL_MS = 500L // ~2 Hz live optical RMSSD estimation on Dispatchers.Default
 
         private val FULL_REQUESTED_METRICS = listOf(
             MetricTypesProto.MetricType.PULSE_RATE,
@@ -248,14 +269,41 @@ class VitalsSensorManager(
         }
     }
 
-    fun startScanning(previewView: PreviewView? = null) {
+    fun setScanDurationSeconds(seconds: Int) {
+        val normalized = if (seconds >= FULL_HRV_SCAN_DURATION_SECONDS) {
+            FULL_HRV_SCAN_DURATION_SECONDS
+        } else {
+            SCAN_DURATION_SECONDS
+        }
+        _sensorState.update { state ->
+            if (state.isScanning) {
+                state
+            } else {
+                state.copy(
+                    scanDurationSeconds = normalized,
+                    scanTimeRemainingSeconds = if (state.isScanComplete) 0 else normalized
+                )
+            }
+        }
+    }
+
+    fun startScanning(
+        previewView: PreviewView? = null,
+        durationSeconds: Int = _sensorState.value.scanDurationSeconds
+    ) {
+        val targetDuration = if (durationSeconds >= FULL_HRV_SCAN_DURATION_SECONDS) {
+            FULL_HRV_SCAN_DURATION_SECONDS
+        } else {
+            SCAN_DURATION_SECONDS
+        }
         resetBuffers()
 
         _sensorState.update {
             it.copy(
                 isScanning = true,
                 isScanComplete = false,
-                scanTimeRemainingSeconds = SCAN_DURATION_SECONDS,
+                scanDurationSeconds = targetDuration,
+                scanTimeRemainingSeconds = targetDuration,
                 elapsedScanSeconds = 0,
                 scanProgress = 0f,
                 sensorError = null,
@@ -264,12 +312,12 @@ class VitalsSensorManager(
                 validationCodeName = if (it.isDemoMode) "OK" else "CAMERA_TUNING",
                 validationHint = if (it.isDemoMode) "Demo signal active" else "Starting camera & aligning sensor...",
                 signalQuality = if (it.isDemoMode) "Good" else "Tuning",
-                processingStatus = "Starting 30-second physiological scan..."
+                processingStatus = "Starting ${targetDuration}-second physiological scan..."
             )
         }
 
         if (_sensorState.value.isDemoMode) {
-            startDemoScan()
+            startDemoScan(targetDuration)
             return
         }
 
@@ -333,7 +381,7 @@ class VitalsSensorManager(
                 prewarmPresageEndpoint()
                 startSdkWithResilience(activeSdk)
 
-                startCountdownTimer()
+                startCountdownTimer(targetDuration)
             } catch (e: Exception) {
                 Log.e(TAG, "startScanning failed", e)
                 metricsJob?.cancel()
@@ -419,13 +467,29 @@ class VitalsSensorManager(
             allPulseList.clear()
             stableHrvList.clear()
             allHrvList.clear()
+            stableIbiHrvList.clear()
+            ibiHrvList.clear()
             stableBrList.clear()
             allBrList.clear()
             pulseWaveformBuffer.clear()
+            hrvTraceBuffer.clear()
             breathingWaveformBuffer.clear()
             lastPulseTraceTimestamp = Long.MIN_VALUE
             lastBreathingTraceTimestamp = Long.MIN_VALUE
             lastUiUpdateElapsedMs = 0L
+            lastHrvEvalElapsedMs = 0L
+            lastStatsLogElapsedMs = 0L
+            hasNativeSdkHrv = false
+            latestPulseBpm = null
+            latestPulseConf = null
+            latestPulseStable = null
+            latestNativeHrvRmssd = null
+            latestNativeHrvConf = null
+            latestNativeHrvStable = null
+            latestIbiEstimate = null
+            latestBrBpm = null
+            latestBrConf = null
+            latestBrStable = null
             demoPulsePhase = 0f
             demoBreathingPhase = 0f
         }
@@ -449,11 +513,11 @@ class VitalsSensorManager(
         }
     }
 
-    private fun startCountdownTimer() {
+    private fun startCountdownTimer(durationSeconds: Int = SCAN_DURATION_SECONDS) {
         countdownJob?.cancel()
         countdownJob = scope.launch(Dispatchers.Default) {
-            for (sec in SCAN_DURATION_SECONDS downTo 1) {
-                val elapsed = SCAN_DURATION_SECONDS - sec
+            for (sec in durationSeconds downTo 1) {
+                val elapsed = durationSeconds - sec
                 _sensorState.update { state ->
                     val statusText = if (state.validationHint.isNotBlank()) {
                         "${state.validationHint} (${sec}s)"
@@ -464,28 +528,28 @@ class VitalsSensorManager(
                     state.copy(
                         scanTimeRemainingSeconds = sec,
                         elapsedScanSeconds = elapsed,
-                        scanProgress = elapsed.toFloat() / SCAN_DURATION_SECONDS.toFloat(),
+                        scanProgress = elapsed.toFloat() / durationSeconds.toFloat(),
                         processingStatus = statusText
                     )
                 }
                 delay(1000L)
             }
 
-            completeMeasurementSession()
+            completeMeasurementSession(durationSeconds = durationSeconds)
         }
     }
 
-    private fun startDemoScan() {
+    private fun startDemoScan(durationSeconds: Int = SCAN_DURATION_SECONDS) {
         countdownJob?.cancel()
         countdownJob = scope.launch(Dispatchers.Default) {
             // 12.5 Hz (80ms step) off the Main thread for smooth curves without saturating Compose
             val stepMs = 80L
             val ticksPerSecond = 12
-            val totalTicks = SCAN_DURATION_SECONDS * ticksPerSecond
+            val totalTicks = durationSeconds * ticksPerSecond
 
             for (tick in 0 until totalTicks) {
                 val elapsedSec = tick / ticksPerSecond
-                val remSec = (SCAN_DURATION_SECONDS - elapsedSec).coerceAtLeast(1)
+                val remSec = (durationSeconds - elapsedSec).coerceAtLeast(1)
 
                 val simPulse = 72 + (sin(elapsedSec * 0.35) * 3).roundToInt()
                 val simHrv = 66 + (sin(elapsedSec * 0.25) * 5).roundToInt()
@@ -545,7 +609,7 @@ class VitalsSensorManager(
                 delay(stepMs)
             }
 
-            completeMeasurementSession()
+            completeMeasurementSession(durationSeconds = durationSeconds)
         }
     }
 
@@ -572,7 +636,10 @@ class VitalsSensorManager(
         }
     }
 
-    private suspend fun completeMeasurementSession(isEarlyStop: Boolean = false) {
+    private suspend fun completeMeasurementSession(
+        isEarlyStop: Boolean = false,
+        durationSeconds: Int = _sensorState.value.scanDurationSeconds
+    ) {
         countdownJob?.cancel()
         countdownJob = null
 
@@ -581,18 +648,53 @@ class VitalsSensorManager(
         var finalPulse: Int?
         var finalHrv: Int?
         var finalBr: Int?
+        var usedNativeHrv: Boolean
+        var ibiFinalEstimate: HrvEstimate?
+        var nativeFinalConf: Int?
+        var nativeFinalStable: Boolean?
+        var finalTraceSnapshot: List<SignalSample>
         var pulseSnapshot: List<SignalSample>
         var breathingSnapshot: List<SignalSample>
 
         synchronized(bufferLock) {
-            finalPulse = selectConsolidatedMetric(stablePulseList, allPulseList, _sensorState.value.latestReading?.pulseBpm)
-            finalHrv = selectConsolidatedMetric(stableHrvList, allHrvList, _sensorState.value.latestReading?.hrvRmssdMs)
-            finalBr = selectConsolidatedMetric(stableBrList, allBrList, _sensorState.value.latestReading?.breathingRateBpm)
+            finalPulse = selectConsolidatedMetric(stablePulseList, allPulseList, latestPulseBpm ?: _sensorState.value.latestReading?.pulseBpm)
+            usedNativeHrv = hasNativeSdkHrv || allHrvList.isNotEmpty()
+            finalHrv = if (usedNativeHrv) {
+                selectConsolidatedMetric(stableHrvList, allHrvList, latestNativeHrvRmssd)
+            } else {
+                selectConsolidatedMetric(stableIbiHrvList, ibiHrvList, latestIbiEstimate?.rmssdMs)
+            }
+            ibiFinalEstimate = latestIbiEstimate
+            nativeFinalConf = latestNativeHrvConf
+            nativeFinalStable = latestNativeHrvStable
+            finalBr = selectConsolidatedMetric(stableBrList, allBrList, latestBrBpm ?: _sensorState.value.latestReading?.breathingRateBpm)
+            finalTraceSnapshot = if (!usedNativeHrv && finalHrv == null && hrvTraceBuffer.isNotEmpty()) {
+                ArrayList(hrvTraceBuffer)
+            } else {
+                emptyList()
+            }
             pulseSnapshot = ArrayList(pulseWaveformBuffer)
             breathingSnapshot = ArrayList(breathingWaveformBuffer)
         }
 
+        // One final IBI evaluation on the complete accumulated trace if nothing consolidated yet
+        if (finalHrv == null && finalTraceSnapshot.isNotEmpty() && !_sensorState.value.isDemoMode) {
+            ibiFinalEstimate = HrvOpticalEstimator.estimate(finalTraceSnapshot, finalPulse)
+            finalHrv = ibiFinalEstimate?.rmssdMs
+        }
+
         val hasAnyMetric = finalPulse != null || finalHrv != null || finalBr != null
+        val isHrvFromIbi = !usedNativeHrv && finalHrv != null && !_sensorState.value.isDemoMode
+        val finalHrvConf = when {
+            usedNativeHrv -> nativeFinalConf ?: _sensorState.value.latestReading?.hrvConfidencePct
+            isHrvFromIbi -> ibiFinalEstimate?.confidencePct ?: _sensorState.value.latestReading?.hrvConfidencePct
+            else -> _sensorState.value.latestReading?.hrvConfidencePct
+        }
+        val finalHrvStable = when {
+            usedNativeHrv -> nativeFinalStable ?: _sensorState.value.latestReading?.hrvStable
+            isHrvFromIbi -> ibiFinalEstimate?.isStable ?: _sensorState.value.latestReading?.hrvStable
+            else -> _sensorState.value.latestReading?.hrvStable
+        }
         val finalConfidence = _sensorState.value.latestReading?.confidencePct ?: 0
 
         val completedReading = if (hasAnyMetric) {
@@ -602,20 +704,26 @@ class VitalsSensorManager(
                 breathingRateBpm = finalBr,
                 manualSpo2Pct = manualSpo2 ?: _sensorState.value.latestReading?.manualSpo2Pct,
                 confidencePct = finalConfidence,
+                hrvConfidencePct = finalHrvConf,
+                hrvStable = finalHrvStable,
                 timestamp = System.currentTimeMillis(),
                 isDemoData = _sensorState.value.isDemoMode,
                 breathingWaveform = breathingSnapshot,
-                arterialPressureWaveform = pulseSnapshot
+                arterialPressureWaveform = pulseSnapshot,
+                isHrvFromWaveformIbi = isHrvFromIbi
             ) ?: VitalsReading(
                 pulseBpm = finalPulse,
                 hrvRmssdMs = finalHrv,
                 breathingRateBpm = finalBr,
                 manualSpo2Pct = manualSpo2,
                 confidencePct = finalConfidence,
+                hrvConfidencePct = finalHrvConf,
+                hrvStable = finalHrvStable,
                 timestamp = System.currentTimeMillis(),
                 isDemoData = _sensorState.value.isDemoMode,
                 breathingWaveform = breathingSnapshot,
-                arterialPressureWaveform = pulseSnapshot
+                arterialPressureWaveform = pulseSnapshot,
+                isHrvFromWaveformIbi = isHrvFromIbi
             ))
         } else {
             _sensorState.value.latestReading
@@ -624,7 +732,7 @@ class VitalsSensorManager(
         val statusMsg = when {
             !hasAnyMetric -> "Scan finished — no stable vitals captured. Check lighting, stillness, and framing."
             isEarlyStop -> "Measurement stopped. Consolidated results ready!"
-            else -> "30-Second measurement complete! Results ready."
+            else -> "${durationSeconds}-Second measurement complete! Results ready."
         }
 
         _sensorState.update {
@@ -640,7 +748,10 @@ class VitalsSensorManager(
 
         if (completedReading != null && hasAnyMetric) {
             onMeasurementCompleted?.invoke(completedReading)
-            Log.i(TAG, "Measurement complete (earlyStop=$isEarlyStop): pulse=$finalPulse, hrv=$finalHrv, br=$finalBr, conf=$finalConfidence%")
+            Log.i(
+                TAG,
+                "Measurement complete (earlyStop=$isEarlyStop, dur=${durationSeconds}s): pulse=$finalPulse, hrv=$finalHrv (nativeSdk=$usedNativeHrv, ibi=$isHrvFromIbi), br=$finalBr, conf=$finalConfidence%"
+            )
         }
     }
 
@@ -665,7 +776,22 @@ class VitalsSensorManager(
 
         var pulseSnapshot: List<SignalSample>
         var breathingSnapshot: List<SignalSample>
-        val shouldEmitUi: Boolean
+        var hrvTraceSnapshot: List<SignalSample>? = null
+        var curPulseBpm: Int?
+        var curPulseConf: Int?
+        var curPulseStable: Boolean?
+        var curBrBpm: Int?
+        var curBrConf: Int?
+        var curBrStable: Boolean?
+        var curNativeHrvRmssd: Int?
+        var curNativeHrvConf: Int?
+        var curNativeHrvStable: Boolean?
+        var curHasNativeHrv: Boolean
+        var curIbiEstimate: HrvEstimate?
+        var shouldLogDiag = false
+        var diagTraceCount = 0
+
+        val nowElapsed = SystemClock.elapsedRealtime()
 
         synchronized(bufferLock) {
             pulseRate?.let { m ->
@@ -673,13 +799,20 @@ class VitalsSensorManager(
                 if (bpm in 40..180) {
                     allPulseList.add(bpm)
                     if (m.stable && currentValidationOk) stablePulseList.add(bpm)
+                    latestPulseBpm = bpm
                 }
+                latestPulseConf = confidenceToPercent(m.confidence)
+                latestPulseStable = m.stable
             }
             hrv?.let { h ->
-                val rmssd = h.rmssd.roundToInt()
-                if (rmssd in 5..300) {
+                val rmssd = h.rmssd.takeIf { it.isFinite() }?.roundToInt()
+                if (rmssd != null && rmssd in 5..300) {
+                    hasNativeSdkHrv = true
                     allHrvList.add(rmssd)
                     if (h.stable && currentValidationOk) stableHrvList.add(rmssd)
+                    latestNativeHrvRmssd = rmssd
+                    latestNativeHrvConf = confidenceToPercent(h.confidence)
+                    latestNativeHrvStable = h.stable
                 }
             }
             breathingRate?.let { b ->
@@ -687,22 +820,28 @@ class VitalsSensorManager(
                 if (br in 4..40) {
                     allBrList.add(br)
                     if (b.stable && currentValidationOk) stableBrList.add(br)
+                    latestBrBpm = br
                 }
+                latestBrConf = confidenceToPercent(b.confidence)
+                latestBrStable = b.stable
             }
 
             if (metrics.hasCardio() && metrics.cardio.arterialPressureTraceCount > 0) {
                 for (sample in metrics.cardio.arterialPressureTraceList) {
                     if (sample.timestamp > lastPulseTraceTimestamp) {
                         lastPulseTraceTimestamp = sample.timestamp
-                        pulseWaveformBuffer.add(
-                            SignalSample(
-                                value = sample.value,
-                                stable = sample.stable && currentValidationOk,
-                                timestamp = sample.timestamp
-                            )
+                        val sigSample = SignalSample(
+                            value = sample.value,
+                            stable = sample.stable && currentValidationOk,
+                            timestamp = sample.timestamp
                         )
+                        pulseWaveformBuffer.add(sigSample)
                         if (pulseWaveformBuffer.size > MAX_PULSE_WAVEFORM_POINTS) {
                             pulseWaveformBuffer.removeAt(0)
+                        }
+                        hrvTraceBuffer.add(sigSample)
+                        if (hrvTraceBuffer.size > MAX_HRV_TRACE_POINTS) {
+                            hrvTraceBuffer.removeAt(0)
                         }
                     }
                 }
@@ -726,30 +865,90 @@ class VitalsSensorManager(
                 }
             }
 
-            val nowElapsed = SystemClock.elapsedRealtime()
-            shouldEmitUi = (nowElapsed - lastUiUpdateElapsedMs) >= UI_EMIT_MIN_INTERVAL_MS
-            if (!shouldEmitUi) {
+            if ((nowElapsed - lastUiUpdateElapsedMs) < UI_EMIT_MIN_INTERVAL_MS) {
                 return
             }
             lastUiUpdateElapsedMs = nowElapsed
             pulseSnapshot = ArrayList(pulseWaveformBuffer)
             breathingSnapshot = ArrayList(breathingWaveformBuffer)
+
+            curPulseBpm = latestPulseBpm
+            curPulseConf = latestPulseConf
+            curPulseStable = latestPulseStable
+            curBrBpm = latestBrBpm
+            curBrConf = latestBrConf
+            curBrStable = latestBrStable
+            curNativeHrvRmssd = latestNativeHrvRmssd
+            curNativeHrvConf = latestNativeHrvConf
+            curNativeHrvStable = latestNativeHrvStable
+            curHasNativeHrv = hasNativeSdkHrv
+            curIbiEstimate = latestIbiEstimate
+
+            if (!hasNativeSdkHrv && hrvTraceBuffer.size >= 90 && (nowElapsed - lastHrvEvalElapsedMs) >= HRV_EVAL_INTERVAL_MS) {
+                lastHrvEvalElapsedMs = nowElapsed
+                hrvTraceSnapshot = ArrayList(hrvTraceBuffer)
+            }
+            if ((nowElapsed - lastStatsLogElapsedMs) >= 5000L) {
+                lastStatsLogElapsedMs = nowElapsed
+                shouldLogDiag = true
+                diagTraceCount = hrvTraceBuffer.size
+            }
         }
 
-        val pulseConfidence = pulseRate?.let { confidenceToPercent(it.confidence) }
-        val hrvConfidence = hrv?.let { confidenceToPercent(it.confidence) }
-        val breathingConfidence = breathingRate?.let { confidenceToPercent(it.confidence) }
+        // Evaluate optical beat-to-beat HRV outside lock on Dispatchers.Default
+        if (hrvTraceSnapshot != null && !curHasNativeHrv) {
+            val freshEstimate = HrvOpticalEstimator.estimate(hrvTraceSnapshot, curPulseBpm)
+            if (freshEstimate != null) {
+                curIbiEstimate = freshEstimate
+                synchronized(bufferLock) {
+                    latestIbiEstimate = freshEstimate
+                    ibiHrvList.add(freshEstimate.rmssdMs)
+                    if (freshEstimate.isStable && currentValidationOk) {
+                        stableIbiHrvList.add(freshEstimate.rmssdMs)
+                    }
+                }
+            }
+        }
+
+        val effectiveHrvRmssd: Int?
+        val effectiveHrvConf: Int?
+        val effectiveHrvStable: Boolean?
+        val isFromWaveformIbi: Boolean
+
+        if (curHasNativeHrv && curNativeHrvRmssd != null) {
+            effectiveHrvRmssd = curNativeHrvRmssd
+            effectiveHrvConf = curNativeHrvConf
+            effectiveHrvStable = curNativeHrvStable
+            isFromWaveformIbi = false
+        } else if (curIbiEstimate != null) {
+            effectiveHrvRmssd = curIbiEstimate?.rmssdMs
+            effectiveHrvConf = curIbiEstimate?.confidencePct
+            effectiveHrvStable = curIbiEstimate?.isStable
+            isFromWaveformIbi = true
+        } else {
+            effectiveHrvRmssd = null
+            effectiveHrvConf = curNativeHrvConf
+            effectiveHrvStable = curNativeHrvStable
+            isFromWaveformIbi = false
+        }
+
+        if (shouldLogDiag) {
+            Log.d(
+                TAG,
+                "Live metrics: pulse=$curPulseBpm, br=$curBrBpm, hrv=$effectiveHrvRmssd (native=$curHasNativeHrv, ibi=$isFromWaveformIbi, tracePts=$diagTraceCount)"
+            )
+        }
 
         val nonZeroConfidences = listOfNotNull(
-            pulseConfidence,
-            breathingConfidence,
-            hrvConfidence?.takeIf { it > 0 }
+            curPulseConf,
+            curBrConf,
+            effectiveHrvConf?.takeIf { it > 0 }
         )
 
         val overallConfidence = if (nonZeroConfidences.isNotEmpty()) {
             nonZeroConfidences.average().roundToInt()
         } else {
-            listOfNotNull(pulseConfidence, hrvConfidence, breathingConfidence)
+            listOfNotNull(curPulseConf, effectiveHrvConf, curBrConf)
                 .takeIf { it.isNotEmpty() }
                 ?.average()
                 ?.roundToInt()
@@ -757,21 +956,22 @@ class VitalsSensorManager(
         }
 
         val reading = VitalsReading(
-            pulseBpm = pulseRate?.value?.roundToInt() ?: _sensorState.value.latestReading?.pulseBpm,
-            hrvRmssdMs = hrv?.rmssd?.roundToInt() ?: _sensorState.value.latestReading?.hrvRmssdMs,
-            breathingRateBpm = breathingRate?.value?.roundToInt() ?: _sensorState.value.latestReading?.breathingRateBpm,
+            pulseBpm = curPulseBpm ?: _sensorState.value.latestReading?.pulseBpm,
+            hrvRmssdMs = effectiveHrvRmssd ?: _sensorState.value.latestReading?.hrvRmssdMs,
+            breathingRateBpm = curBrBpm ?: _sensorState.value.latestReading?.breathingRateBpm,
             manualSpo2Pct = manualSpo2,
             confidencePct = overallConfidence,
             timestamp = System.currentTimeMillis(),
             isDemoData = false,
-            pulseConfidencePct = pulseConfidence,
-            hrvConfidencePct = hrvConfidence,
-            breathingConfidencePct = breathingConfidence,
-            pulseStable = pulseRate?.stable,
-            hrvStable = hrv?.stable,
-            breathingStable = breathingRate?.stable,
+            pulseConfidencePct = curPulseConf,
+            hrvConfidencePct = effectiveHrvConf,
+            breathingConfidencePct = curBrConf,
+            pulseStable = curPulseStable,
+            hrvStable = effectiveHrvStable,
+            breathingStable = curBrStable,
             breathingWaveform = breathingSnapshot,
-            arterialPressureWaveform = pulseSnapshot
+            arterialPressureWaveform = pulseSnapshot,
+            isHrvFromWaveformIbi = isFromWaveformIbi
         )
 
         _sensorState.update { state ->
@@ -817,6 +1017,7 @@ class VitalsSensorManager(
             val hasData = synchronized(bufferLock) {
                 allPulseList.isNotEmpty() ||
                     allHrvList.isNotEmpty() ||
+                    ibiHrvList.isNotEmpty() ||
                     allBrList.isNotEmpty()
             } || _sensorState.value.latestReading?.let {
                 it.pulseBpm != null || it.hrvRmssdMs != null || it.breathingRateBpm != null
@@ -858,7 +1059,7 @@ class VitalsSensorManager(
                 validationHint = "Synthetic demo waveforms active",
                 signalQuality = "Good",
                 scanTimeRemainingSeconds = 0,
-                elapsedScanSeconds = SCAN_DURATION_SECONDS,
+                elapsedScanSeconds = it.scanDurationSeconds,
                 scanProgress = 1.0f,
                 latestReading = demoReading,
                 processingStatus = "Displaying synthetic demo vitals",
@@ -878,7 +1079,7 @@ class VitalsSensorManager(
                 validationCodeName = "STANDBY",
                 validationHint = "",
                 signalQuality = "Standby",
-                scanTimeRemainingSeconds = SCAN_DURATION_SECONDS,
+                scanTimeRemainingSeconds = it.scanDurationSeconds,
                 elapsedScanSeconds = 0,
                 scanProgress = 0f,
                 latestReading = null,

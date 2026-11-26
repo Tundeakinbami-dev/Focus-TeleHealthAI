@@ -146,14 +146,19 @@ fun OverviewScreen(
                     )
 
                     val hrvVal = latestReading?.hrvRmssdMs?.toString() ?: "--"
+                    val hrvConf = latestReading?.hrvConfidencePct ?: latestReading?.confidencePct
                     MetricCard(
                         title = "HRV (RMSSD)",
                         value = hrvVal,
                         unit = "ms",
                         icon = Icons.Default.Timeline,
-                        statusText = if (latestReading?.hrvRmssdMs != null) "Autonomic variability" else "No recent scan",
-                        confidencePct = latestReading?.confidencePct,
-                        onExplainAndAct = { onExplainMetric("Heart Rate Variability", hrvVal, "ms", latestReading?.confidencePct) },
+                        statusText = when {
+                            latestReading?.hrvRmssdMs == null -> "No recent scan"
+                            latestReading.isHrvFromWaveformIbi -> "Optical beat-to-beat IBI"
+                            else -> "Autonomic variability"
+                        },
+                        confidencePct = hrvConf,
+                        onExplainAndAct = { onExplainMetric("Heart Rate Variability", hrvVal, "ms", hrvConf) },
                         modifier = Modifier.weight(1f)
                     )
                 }

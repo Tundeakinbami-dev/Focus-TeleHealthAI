@@ -37,7 +37,8 @@ fun SignalMonitorScreen(
     onLoadDemoVitals: () -> Unit,
     onClearDemoData: () -> Unit,
     onManualSpo2Change: (Int?) -> Unit,
-    onExplainMetric: (title: String, value: String, unit: String, confidence: Int?) -> Unit
+    onExplainMetric: (title: String, value: String, unit: String, confidence: Int?) -> Unit,
+    onSelectScanDuration: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -312,7 +313,7 @@ fun SignalMonitorScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "30-Second Measurement Window",
+                                    text = "${sensorState.scanDurationSeconds}-Second Measurement Window",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     color = SkyBluePrimary
@@ -337,7 +338,7 @@ fun SignalMonitorScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Auto-completes at 30s • Tap 'Stop & Get Result' anytime",
+                            text = "Auto-completes at ${sensorState.scanDurationSeconds}s • Tap 'Stop & Get Result' anytime",
                             fontSize = 10.sp,
                             color = TextSlateMuted
                         )
@@ -404,59 +405,89 @@ fun SignalMonitorScreen(
             )
         }
 
-        // Measurement Control Buttons
+        // Measurement Control Buttons & Duration Selector (30s Standard w/ Optical HRV vs 60s Full Native HRV)
         item(key = "controls") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (sensorState.isScanning) {
-                    Button(
-                        onClick = onStopScan,
-                        colors = ButtonDefaults.buttonColors(containerColor = StatusDanger),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Stop & Get Result", fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            userLockedTraceTab = false
-                            onStartScan(previewView)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (sensorState.isScanComplete) "Start New 30s Scan" else "Start 30s Scan")
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Scan Window:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSlateMuted
+                    )
+                    FilterChip(
+                        selected = sensorState.scanDurationSeconds == 30,
+                        onClick = { onSelectScanDuration(30) },
+                        enabled = !sensorState.isScanning,
+                        label = { Text("30s (+ Optical HRV)", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = sensorState.scanDurationSeconds >= 60,
+                        onClick = { onSelectScanDuration(60) },
+                        enabled = !sensorState.isScanning,
+                        label = { Text("60s (Full SDK HRV)", fontSize = 11.sp) }
+                    )
                 }
 
-                if (sensorState.isDemoMode) {
-                    OutlinedButton(
-                        onClick = onClearDemoData,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Clear Demo")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (sensorState.isScanning) {
+                        Button(
+                            onClick = onStopScan,
+                            colors = ButtonDefaults.buttonColors(containerColor = StatusDanger),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Stop & Get Result", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                userLockedTraceTab = false
+                                onStartScan(previewView)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                if (sensorState.isScanComplete) "Start New ${sensorState.scanDurationSeconds}s Scan"
+                                else "Start ${sensorState.scanDurationSeconds}s Scan"
+                            )
+                        }
                     }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            userLockedTraceTab = false
-                            onLoadDemoVitals()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Demo Mode")
+
+                    if (sensorState.isDemoMode) {
+                        OutlinedButton(
+                            onClick = onClearDemoData,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Clear Demo")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                userLockedTraceTab = false
+                                onLoadDemoVitals()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Demo Mode")
+                        }
                     }
                 }
             }
@@ -496,11 +527,14 @@ fun SignalMonitorScreen(
                 val hrvVal = latest?.hrvRmssdMs?.toString() ?: "--"
                 val hrvConf = latest?.hrvConfidencePct
                 val hrvAttention = latest?.hrvRmssdMs != null &&
-                    (latest.hrvStable == false || (hrvConf ?: 0) < 50)
+                    (latest.hrvStable == false || (hrvConf ?: 0) < 35)
                 val hrvStatus = when {
+                    latest?.hrvRmssdMs == null && sensorState.isScanning -> "Collecting beat intervals..."
                     latest?.hrvRmssdMs == null -> "Requires steady pulse"
-                    (hrvConf ?: 0) == 0 && !sensorState.isDemoMode -> "Full conf. needs 60s window"
                     latest.hrvStable == false -> "Unstable NN intervals"
+                    (hrvConf ?: 0) == 0 && !sensorState.isDemoMode -> "Full conf. needs 60s window"
+                    latest.isHrvFromWaveformIbi && (hrvConf ?: 0) < 50 -> "Optical IBI warming up"
+                    latest.isHrvFromWaveformIbi -> "Optical beat-to-beat IBI"
                     else -> "Beat-to-beat variability"
                 }
                 MetricCard(
@@ -603,7 +637,7 @@ fun SignalMonitorScreen(
                         Text(
                             text = "• Pulse Rate (40–180 bpm; resting 40–110): Works when face/upper chest is unobstructed, well-lit without flicker, and still.\n" +
                                 "• Breathing Rate & Trace (4–40 br/min): Requires stable mount (handheld motion corrupts chest trace) and clear upper torso (avoid all-dark or tight stripes).\n" +
-                                "• HRV (40–110 bpm pulse): Computes 60s beat-to-beat windows; confidence stays 0% until the full 60s window completes.\n" +
+                                "• HRV (40–110 bpm pulse): Estimates live beat-to-beat RMSSD from the systolic pulse trace within ~10–30s; 60s scans also capture Presage's native 60s HRV stats.\n" +
                                 "• Noisy Traces: Irregular/jagged peaks, low confidence, `stable: false`, or non-OK ValidationStatus indicate motion, lighting, or occlusion — resolve the cause first.",
                             style = MaterialTheme.typography.labelSmall.copy(color = TextSlateMuted),
                             lineHeight = 16.sp

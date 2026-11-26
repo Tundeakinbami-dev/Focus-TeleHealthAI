@@ -368,7 +368,7 @@ fun LiveSignalGraph(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Tap 'Start 30s Scan' to capture authentic SmartSpectra waveforms",
+                                text = "Tap 'Start Scan' to capture authentic SmartSpectra waveforms",
                                 color = Color(0xFF64748B),
                                 fontSize = 10.sp
                             )

@@ -51,5 +51,8 @@ data class VitalsReading(
     val arterialPressureWaveform: List<SignalSample> = emptyList(),
 
     // SDK-estimated facial expression observations.
-    val expressions: List<ExpressionObservation> = emptyList()
+    val expressions: List<ExpressionObservation> = emptyList(),
+
+    // True when RMSSD was derived live from optical arterialPressureTrace beats prior to Presage's 60s window
+    val isHrvFromWaveformIbi: Boolean = false
 )
