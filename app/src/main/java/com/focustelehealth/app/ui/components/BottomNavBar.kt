@@ -24,7 +24,7 @@ fun BottomNavBar(
         containerColor = BackgroundWhite,
         tonalElevation = 8.dp
     ) {
-        NavDestination.items.forEach { screen ->
+        NavDestination.items.filterNotNull().forEach { screen ->
             val selected = currentRoute == screen.route
             NavigationBarItem(
                 selected = selected,

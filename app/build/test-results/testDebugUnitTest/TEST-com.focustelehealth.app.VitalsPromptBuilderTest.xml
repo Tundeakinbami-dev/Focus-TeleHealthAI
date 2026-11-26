@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.focustelehealth.app.VitalsPromptBuilderTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-24T07:38:20" hostname="CL2-T2-S11" time="0.013">
-  <properties/>
-  <testcase name="promptIncludesGuardrailsAndLanguage" classname="com.focustelehealth.app.VitalsPromptBuilderTest" time="0.013"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

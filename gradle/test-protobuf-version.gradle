@@ -1,0 +1,7 @@
+allprojects {
+    configurations.configureEach {
+        resolutionStrategy.force(
+            "com.google.protobuf:protobuf-javalite:3.25.1"
+        )
+    }
+}

@@ -23,6 +23,8 @@ sealed class NavDestination(
     data object PrivacyCentre : NavDestination("privacy_centre", "Privacy Centre", Icons.Default.Lock)
 
     companion object {
-        val items = listOf(Overview, FocusSense, SentinelSafety, SignalMonitor, PrivacyCentre)
+        val items: List<NavDestination> by lazy {
+            listOf(Overview, FocusSense, SentinelSafety, SignalMonitor, PrivacyCentre)
+        }
     }
 }

@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.focustelehealth.app.InferenceAuditRepositoryTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-24T07:38:20" hostname="CL2-T2-S11" time="0.008">
-  <properties/>
-  <testcase name="auditCountsIncrementCorrectly" classname="com.focustelehealth.app.InferenceAuditRepositoryTest" time="0.008"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

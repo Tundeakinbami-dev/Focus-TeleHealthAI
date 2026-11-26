@@ -3,10 +3,10 @@ package com.focustelehealth.app.ui.screens.signalmonitor
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -15,287 +15,665 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.focustelehealth.app.sensing.SensorState
+import com.focustelehealth.app.sensing.SignalQualityAssessor
+import com.focustelehealth.app.sensing.WaveformTraceType
 import com.focustelehealth.app.ui.components.DemoBadge
-import com.focustelehealth.app.ui.components.ExplainAndActBottomSheet
+import com.focustelehealth.app.ui.components.LiveSignalGraph
 import com.focustelehealth.app.ui.components.MetricCard
 import com.focustelehealth.app.ui.theme.*
 
 @Composable
 fun SignalMonitorScreen(
     sensorState: SensorState,
-    onStartScan: () -> Unit,
+    onStartScan: (PreviewView) -> Unit,
     onStopScan: () -> Unit,
     onLoadDemoVitals: () -> Unit,
     onClearDemoData: () -> Unit,
     onManualSpo2Change: (Int?) -> Unit,
     onExplainMetric: (title: String, value: String, unit: String, confidence: Int?) -> Unit
 ) {
-    var manualSpo2Input by remember { mutableStateOf(sensorState.latestReading?.manualSpo2Pct?.toString() ?: "") }
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val previewView = remember(context) {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
 
-    Column(
+    var manualSpo2Input by remember { mutableStateOf(sensorState.latestReading?.manualSpo2Pct?.toString() ?: "") }
+    var selectedTraceType by remember { mutableStateOf(WaveformTraceType.PULSE) }
+    var userLockedTraceTab by remember { mutableStateOf(false) }
+    var showModelCardDetails by remember { mutableStateOf(false) }
+
+    val pulseSamples = sensorState.latestReading?.arterialPressureWaveform ?: emptyList()
+    val breathingSamples = sensorState.latestReading?.breathingWaveform ?: emptyList()
+
+    // Smart default: if Pulse trace hasn't emitted yet during a live scan while Chest Breathing trace IS live,
+    // display the authentic Breathing trace automatically unless user explicitly chose a tab.
+    LaunchedEffect(pulseSamples.isEmpty(), breathingSamples.isNotEmpty(), userLockedTraceTab) {
+        if (!userLockedTraceTab) {
+            selectedTraceType = if (pulseSamples.isNotEmpty() || breathingSamples.isEmpty()) {
+                WaveformTraceType.PULSE
+            } else {
+                WaveformTraceType.BREATHING
+            }
+        }
+    }
+
+    val activeSamples = if (selectedTraceType == WaveformTraceType.PULSE) pulseSamples else breathingSamples
+    val activeRate = if (selectedTraceType == WaveformTraceType.PULSE) {
+        sensorState.latestReading?.pulseBpm
+    } else {
+        sensorState.latestReading?.breathingRateBpm
+    }
+    val activeConfidence = if (selectedTraceType == WaveformTraceType.PULSE) {
+        sensorState.latestReading?.pulseConfidencePct ?: sensorState.latestReading?.confidencePct
+    } else {
+        sensorState.latestReading?.breathingConfidencePct ?: sensorState.latestReading?.confidencePct
+    }
+    val activeStable = if (selectedTraceType == WaveformTraceType.PULSE) {
+        sensorState.latestReading?.pulseStable
+    } else {
+        sensorState.latestReading?.breathingStable
+    }
+
+    val traceDiagnostic = remember(
+        selectedTraceType,
+        activeSamples,
+        sensorState.isScanning,
+        sensorState.isValidationOk,
+        sensorState.validationCodeName,
+        sensorState.validationHint,
+        activeRate,
+        activeConfidence,
+        activeStable,
+        sensorState.elapsedScanSeconds,
+        sensorState.isDemoMode
+    ) {
+        SignalQualityAssessor.assess(
+            traceType = selectedTraceType,
+            samples = activeSamples,
+            isScanning = sensorState.isScanning,
+            isValidationOk = sensorState.isValidationOk,
+            validationCodeName = sensorState.validationCodeName,
+            validationHint = sensorState.validationHint,
+            rateBpm = activeRate,
+            confidencePct = activeConfidence,
+            metricStable = activeStable,
+            elapsedSeconds = sensorState.elapsedScanSeconds,
+            isDemoMode = sensorState.isDemoMode
+        )
+    }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceCard)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .background(SurfaceCard),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Signal Monitor",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "Presage SmartSpectra Contactless rPPG",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = TextSlateMuted)
-                )
-            }
-            if (sensorState.isDemoMode) {
-                DemoBadge()
+        item(key = "header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Signal Monitor",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Presage SmartSpectra Contactless rPPG",
+                        style = MaterialTheme.typography.bodyMedium.copy(color = TextSlateMuted)
+                    )
+                }
+                if (sensorState.isDemoMode) {
+                    DemoBadge()
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
         // Camera Preview / Sensor Canvas Box
-        OutlinedCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = Color.Black),
-            border = BorderStroke(1.dp, SurfaceBorder)
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (sensorState.isScanning && !sensorState.isDemoMode) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PreviewView(ctx).apply {
-                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Column(
+        item(key = "camera_preview") {
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.outlinedCardColors(containerColor = Color.Black),
+                border = BorderStroke(1.dp, SurfaceBorder)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (!sensorState.isDemoMode) {
+                        AndroidView(
+                            factory = { previewView },
+                            onReset = {},
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (!sensorState.isScanning || sensorState.isDemoMode) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(if (sensorState.isDemoMode) Color(0xCC000000) else Color(0x88000000))
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = if (sensorState.isDemoMode) Icons.Default.Science else Icons.Default.Videocam,
+                                contentDescription = null,
+                                tint = if (sensorState.isDemoMode) DemoOrange else SkyBluePrimary,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (sensorState.isDemoMode) "Demo Sensing Active" else "Camera Sensor Ready",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = sensorState.processingStatus,
+                                color = Color.LightGray,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    // Status Pill Overlay
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x99000000))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Icon(
-                            imageVector = if (sensorState.isDemoMode) Icons.Default.Science else Icons.Default.Videocam,
-                            contentDescription = null,
-                            tint = if (sensorState.isDemoMode) DemoOrange else SkyBluePrimary,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (sensorState.isDemoMode) "Demo Sensing Active" else "Camera Preview Ready",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                            text = if (sensorState.isScanning) {
+                                "SCANNING (${sensorState.scanTimeRemainingSeconds}s)"
+                            } else if (sensorState.isScanComplete) {
+                                "COMPLETE"
+                            } else {
+                                "STANDBY"
+                            },
+                            color = if (sensorState.isScanning) SkyBluePrimary else if (sensorState.isScanComplete) StatusSuccess else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
+                    }
+
+                    // Live Validation Hint Overlay when scanning & non-OK
+                    if (sensorState.isScanning && !sensorState.isDemoMode && !sensorState.isValidationOk && sensorState.validationHint.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(Color(0xCC7C2D12))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = sensorState.validationHint,
+                                color = Color(0xFFFEF3C7),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Error / Connection Alert Banner
+        if (sensorState.sensorError != null && !sensorState.isScanning) {
+            item(key = "sensor_error") {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.outlinedCardColors(containerColor = StatusDanger.copy(alpha = 0.12f)),
+                    border = BorderStroke(1.dp, StatusDanger.copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = StatusDanger,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Sensor Connection Notice",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = StatusDanger
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = sensorState.processingStatus,
-                            color = Color.LightGray,
-                            fontSize = 12.sp
+                            fontSize = 11.sp,
+                            color = TextSlateDark
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onStartScan(previewView) },
+                                colors = ButtonDefaults.buttonColors(containerColor = StatusDanger),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Retry Scan", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onLoadDemoVitals,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Switch to Demo Mode", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 30-Second Progress Indicator during active scan
+        if (sensorState.isScanning) {
+            item(key = "scan_progress") {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.outlinedCardColors(containerColor = SkyBlueLight.copy(alpha = 0.25f)),
+                    border = BorderStroke(1.dp, SkyBluePrimary.copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = SkyBluePrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "30-Second Measurement Window",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = SkyBluePrimary
+                                )
+                            }
+                            Text(
+                                text = "${sensorState.scanTimeRemainingSeconds}s remaining",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = SkyBlueDark
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { sensorState.scanProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = SkyBluePrimary,
+                            trackColor = SkyBlueLight
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Auto-completes at 30s • Tap 'Stop & Get Result' anytime",
+                            fontSize = 10.sp,
+                            color = TextSlateMuted
                         )
                     }
                 }
+            }
+        }
 
-                // Status Pill Overlay
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x99000000))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+        // Measurement Completed Banner
+        if (sensorState.isScanComplete) {
+            item(key = "scan_complete") {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.outlinedCardColors(containerColor = StatusSuccess.copy(alpha = 0.1f)),
+                    border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.4f))
                 ) {
-                    Text(
-                        text = if (sensorState.isScanning) "SCANNING" else "STANDBY",
-                        color = if (sensorState.isScanning) StatusSuccess else Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = StatusSuccess,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Measurement Captured!",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = StatusSuccess
+                            )
+                            Text(
+                                text = "Consolidated vitals ready. Tap any card below for AI Explain & Act.",
+                                fontSize = 11.sp,
+                                color = TextSlateMuted
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // Authentic Live SmartSpectra Waveform Signal Graph (Pulse Wave + Breathing Trace)
+        item(key = "live_signal_graph") {
+            LiveSignalGraph(
+                samples = activeSamples,
+                selectedTraceType = selectedTraceType,
+                onSelectTraceType = { chosen ->
+                    userLockedTraceTab = true
+                    selectedTraceType = chosen
+                },
+                diagnostic = traceDiagnostic,
+                isScanning = sensorState.isScanning,
+                rateBpm = activeRate,
+                confidencePct = activeConfidence,
+                isValidationOk = sensorState.isValidationOk,
+                validationCodeName = sensorState.validationCodeName,
+                isDemoMode = sensorState.isDemoMode,
+                hasAlternateBreathingSamples = selectedTraceType == WaveformTraceType.PULSE && breathingSamples.isNotEmpty()
+            )
+        }
 
         // Measurement Control Buttons
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (sensorState.isScanning) {
-                Button(
-                    onClick = onStopScan,
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusDanger),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Stop Scan")
+        item(key = "controls") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (sensorState.isScanning) {
+                    Button(
+                        onClick = onStopScan,
+                        colors = ButtonDefaults.buttonColors(containerColor = StatusDanger),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Stop & Get Result", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            userLockedTraceTab = false
+                            onStartScan(previewView)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (sensorState.isScanComplete) "Start New 30s Scan" else "Start 30s Scan")
+                    }
                 }
-            } else {
-                Button(
-                    onClick = onStartScan,
-                    colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Start Scan")
+
+                if (sensorState.isDemoMode) {
+                    OutlinedButton(
+                        onClick = onClearDemoData,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Clear Demo")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            userLockedTraceTab = false
+                            onLoadDemoVitals()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Demo Mode")
+                    }
                 }
             }
+        }
 
-            if (sensorState.isDemoMode) {
-                OutlinedButton(
-                    onClick = onClearDemoData,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Clear Demo")
+        // Measured Metrics Cards (each using its real individual confidence & stability flag)
+        item(key = "metrics_row_1") {
+            val latest = sensorState.latestReading
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val pulseVal = latest?.pulseBpm?.toString() ?: "--"
+                val pulseConf = latest?.pulseConfidencePct ?: latest?.confidencePct
+                val pulseInRange = latest?.pulseBpm?.let { it in 40..180 } ?: true
+                val pulseAttention = latest?.pulseBpm != null &&
+                    (latest.pulseStable == false || !pulseInRange || (pulseConf ?: 100) < 50)
+                val pulseStatus = when {
+                    latest?.pulseBpm == null -> "No reading yet"
+                    !pulseInRange -> "Outside 40–180 bpm range"
+                    latest.pulseStable == false -> "Unstable — reduce motion"
+                    (pulseConf ?: 0) < 50 -> "Window warming up"
+                    else -> "Steady optical cadence"
                 }
-            } else {
-                Button(
-                    onClick = onLoadDemoVitals,
-                    colors = ButtonDefaults.buttonColors(containerColor = DemoOrange),
-                    shape = RoundedCornerShape(12.dp),
+                MetricCard(
+                    title = "Pulse Rate",
+                    value = pulseVal,
+                    unit = "bpm",
+                    icon = Icons.Default.Favorite,
+                    statusText = pulseStatus,
+                    isAttention = pulseAttention,
+                    confidencePct = pulseConf,
+                    onExplainAndAct = { onExplainMetric("Pulse Rate", pulseVal, "bpm", pulseConf) },
                     modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Load Demo Vitals", fontSize = 12.sp)
+                )
+
+                val hrvVal = latest?.hrvRmssdMs?.toString() ?: "--"
+                val hrvConf = latest?.hrvConfidencePct
+                val hrvAttention = latest?.hrvRmssdMs != null &&
+                    (latest.hrvStable == false || (hrvConf ?: 0) < 50)
+                val hrvStatus = when {
+                    latest?.hrvRmssdMs == null -> "Requires steady pulse"
+                    (hrvConf ?: 0) == 0 && !sensorState.isDemoMode -> "Full conf. needs 60s window"
+                    latest.hrvStable == false -> "Unstable NN intervals"
+                    else -> "Beat-to-beat variability"
                 }
+                MetricCard(
+                    title = "HRV (RMSSD)",
+                    value = hrvVal,
+                    unit = "ms",
+                    icon = Icons.Default.Timeline,
+                    statusText = hrvStatus,
+                    isAttention = hrvAttention,
+                    confidencePct = hrvConf,
+                    onExplainAndAct = { onExplainMetric("Heart Rate Variability (RMSSD)", hrvVal, "ms", hrvConf) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        item(key = "metrics_row_2") {
+            val latest = sensorState.latestReading
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val brVal = latest?.breathingRateBpm?.toString() ?: "--"
+                val brConf = latest?.breathingConfidencePct ?: latest?.confidencePct
+                val brInRange = latest?.breathingRateBpm?.let { it in 4..40 } ?: true
+                val brAttention = latest?.breathingRateBpm != null &&
+                    (latest.breathingStable == false || !brInRange || (brConf ?: 100) < 50)
+                val brStatus = when {
+                    latest?.breathingRateBpm == null -> "No reading yet"
+                    !brInRange -> "Outside 4–40 br/min range"
+                    latest.breathingStable == false -> "Unstable — prop phone still"
+                    (brConf ?: 0) < 50 -> "Window warming up"
+                    else -> "Steady respiratory cycle"
+                }
+                MetricCard(
+                    title = "Breathing Rate",
+                    value = brVal,
+                    unit = "br/min",
+                    icon = Icons.Default.Air,
+                    statusText = brStatus,
+                    isAttention = brAttention,
+                    confidencePct = brConf,
+                    onExplainAndAct = { onExplainMetric("Breathing Rate", brVal, "br/min", brConf) },
+                    modifier = Modifier.weight(1f)
+                )
 
-        // Live Physiological Metric Cards
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val pulseVal = sensorState.latestReading?.pulseBpm?.toString() ?: "--"
-            MetricCard(
-                title = "Pulse Rate",
-                value = pulseVal,
-                unit = "bpm",
-                icon = Icons.Default.Favorite,
-                statusText = if (sensorState.latestReading?.pulseBpm != null) "Normal range observation" else "No reading",
-                confidencePct = sensorState.latestReading?.confidencePct,
-                onExplainAndAct = { onExplainMetric("Pulse Rate", pulseVal, "bpm", sensorState.latestReading?.confidencePct) },
-                modifier = Modifier.weight(1f)
-            )
-
-            val hrvVal = sensorState.latestReading?.hrvRmssdMs?.toString() ?: "--"
-            MetricCard(
-                title = "HRV (RMSSD)",
-                value = hrvVal,
-                unit = "ms",
-                icon = Icons.Default.Timeline,
-                statusText = if (sensorState.latestReading?.hrvRmssdMs != null) "Normal variability" else "No reading",
-                confidencePct = sensorState.latestReading?.confidencePct,
-                onExplainAndAct = { onExplainMetric("Heart Rate Variability (RMSSD)", hrvVal, "ms", sensorState.latestReading?.confidencePct) },
-                modifier = Modifier.weight(1f)
-            )
+                val spo2Val = latest?.manualSpo2Pct?.toString() ?: "--"
+                MetricCard(
+                    title = "SpO₂ (Manual)",
+                    value = spo2Val,
+                    unit = "%",
+                    icon = Icons.Default.Speed,
+                    statusText = if (latest?.manualSpo2Pct != null) "Manual / External device" else "Not entered",
+                    onExplainAndAct = { onExplainMetric("Blood Oxygen (SpO₂)", spo2Val, "%", null) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        // Operating Conditions & Presage Model Cards Reference
+        item(key = "model_cards") {
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showModelCardDetails = !showModelCardDetails },
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.outlinedCardColors(containerColor = BackgroundWhite),
+                border = BorderStroke(1.dp, SurfaceBorder)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = SkyBluePrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Model Cards & Signal Conditions",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = TextSlateDark
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showModelCardDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = TextSlateMuted
+                        )
+                    }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val brVal = sensorState.latestReading?.breathingRateBpm?.toString() ?: "--"
-            MetricCard(
-                title = "Breathing Rate",
-                value = brVal,
-                unit = "br/min",
-                icon = Icons.Default.Air,
-                statusText = if (sensorState.latestReading?.breathingRateBpm != null) "Relaxed respiratory rate" else "No reading",
-                confidencePct = sensorState.latestReading?.confidencePct,
-                onExplainAndAct = { onExplainMetric("Breathing Rate", brVal, "br/min", sensorState.latestReading?.confidencePct) },
-                modifier = Modifier.weight(1f)
-            )
-
-            val spo2Val = sensorState.latestReading?.manualSpo2Pct?.toString() ?: "--"
-            MetricCard(
-                title = "SpO₂ (Manual)",
-                value = spo2Val,
-                unit = "%",
-                icon = Icons.Default.Speed,
-                statusText = if (sensorState.latestReading?.manualSpo2Pct != null) "Manual / External device" else "Not entered",
-                onExplainAndAct = { onExplainMetric("Blood Oxygen (SpO₂)", spo2Val, "%", null) },
-                modifier = Modifier.weight(1f)
-            )
+                    if (showModelCardDetails) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "• Pulse Rate (40–180 bpm; resting 40–110): Works when face/upper chest is unobstructed, well-lit without flicker, and still.\n" +
+                                "• Breathing Rate & Trace (4–40 br/min): Requires stable mount (handheld motion corrupts chest trace) and clear upper torso (avoid all-dark or tight stripes).\n" +
+                                "• HRV (40–110 bpm pulse): Computes 60s beat-to-beat windows; confidence stays 0% until the full 60s window completes.\n" +
+                                "• Noisy Traces: Irregular/jagged peaks, low confidence, `stable: false`, or non-OK ValidationStatus indicate motion, lighting, or occlusion — resolve the cause first.",
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextSlateMuted),
+                            lineHeight = 16.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(
+                            onClick = { uriHandler.openUri(SignalQualityAssessor.MODEL_CARDS_URL) },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                text = "Open Presage Model Cards & Limitations ↗",
+                                color = SkyBluePrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
 
         // Manual SpO2 Entry Box
-        OutlinedCard(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = BackgroundWhite),
-            border = BorderStroke(1.dp, SurfaceBorder)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Manual SpO₂ Entry",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "SmartSpectra camera sensing does not provide SpO₂. Enter readings from a fingertip pulse oximeter or certified wearable.",
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextSlateMuted)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = manualSpo2Input,
-                        onValueChange = { input ->
-                            manualSpo2Input = input
-                            val num = input.toIntOrNull()
-                            if (num in 50..100) {
-                                onManualSpo2Change(num)
-                            } else if (input.isBlank()) {
-                                onManualSpo2Change(null)
-                            }
-                        },
-                        placeholder = { Text("e.g. 98", fontSize = 13.sp) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp)
+        item(key = "manual_spo2") {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.outlinedCardColors(containerColor = BackgroundWhite),
+                border = BorderStroke(1.dp, SurfaceBorder)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Manual SpO₂ Entry",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("% SpO₂", fontWeight = FontWeight.Bold, color = TextSlateDark)
+                    Text(
+                        text = "SmartSpectra camera sensing does not provide SpO₂. Enter readings from a fingertip pulse oximeter or certified wearable.",
+                        style = MaterialTheme.typography.labelSmall.copy(color = TextSlateMuted)
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = manualSpo2Input,
+                            onValueChange = { input ->
+                                manualSpo2Input = input
+                                val num = input.toIntOrNull()
+                                if (num in 50..100) {
+                                    onManualSpo2Change(num)
+                                } else if (input.isBlank()) {
+                                    onManualSpo2Change(null)
+                                }
+                            },
+                            placeholder = { Text("e.g. 98", fontSize = 13.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("% SpO₂", fontWeight = FontWeight.Bold, color = TextSlateDark)
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        item(key = "bottom_spacer") {
+            Spacer(modifier = Modifier.height(12.dp))
+        }
     }
 }

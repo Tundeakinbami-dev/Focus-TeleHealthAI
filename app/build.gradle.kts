@@ -5,7 +5,15 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.google.services) apply false
+}
+
+// Keep protobuf-javalite compatible with Firebase's bundled Protolite classes.
+configurations.configureEach {
+    resolutionStrategy.force(
+        "com.google.protobuf:protobuf-javalite:3.25.1"
+    )
 }
 
 val localProperties = Properties()
@@ -14,11 +22,42 @@ if (localPropertiesFile.exists()) {
     localProperties.load(localPropertiesFile.inputStream())
 }
 
-val presageApiKey: String = localProperties.getProperty("PRESAGE_API_KEY") ?: ""
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(keystorePropertiesFile.inputStream())
+}
+
+fun escapeBuildConfigString(value: String): String =
+    value.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
+val presageApiKey: String = escapeBuildConfigString(localProperties.getProperty("PRESAGE_API_KEY") ?: "")
+val geminiApiKey: String = escapeBuildConfigString(localProperties.getProperty("GEMINI_API_KEY") ?: "")
+val aiProxyUrl: String = escapeBuildConfigString(localProperties.getProperty("AI_PROXY_URL") ?: "")
+val allowUnproxiedReleaseKey: Boolean =
+    (localProperties.getProperty("ALLOW_UNPROXIED_RELEASE_KEY") ?: "false").trim().toBoolean()
+val hasGoogleServicesJson: Boolean = file("google-services.json").exists()
 
 android {
     namespace = "com.focustelehealth.app"
     compileSdk = 36
+
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            val storeFilePath = keystoreProperties.getProperty("storeFile")?.trim()
+            val storePw = keystoreProperties.getProperty("storePassword")?.trim()
+            val alias = keystoreProperties.getProperty("keyAlias")?.trim()
+            val keyPw = keystoreProperties.getProperty("keyPassword")?.trim()
+            if (!storeFilePath.isNullOrBlank() && !storePw.isNullOrBlank() && !alias.isNullOrBlank() && !keyPw.isNullOrBlank()) {
+                create("release") {
+                    storeFile = rootProject.file(storeFilePath)
+                    storePassword = storePw
+                    keyAlias = alias
+                    keyPassword = keyPw
+                }
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.focustelehealth.app"
@@ -33,18 +72,41 @@ android {
         }
 
         buildConfigField("String", "PRESAGE_API_KEY", "\"$presageApiKey\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"\"")
+        buildConfigField("String", "AI_PROXY_URL", "\"$aiProxyUrl\"")
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
+
+            // Never embed raw GEMINI_API_KEY into release APKs when using a backend proxy or Firebase AI Logic
+            val releaseGeminiKey = if (aiProxyUrl.isBlank() && !hasGoogleServicesJson && allowUnproxiedReleaseKey) {
+                logger.warn("SECURITY WARNING: Embedding GEMINI_API_KEY in release APK via ALLOW_UNPROXIED_RELEASE_KEY=true. Use AI_PROXY_URL or google-services.json for public distribution.")
+                geminiApiKey
+            } else {
+                if (aiProxyUrl.isBlank() && !hasGoogleServicesJson && geminiApiKey.isNotBlank()) {
+                    logger.lifecycle("Release security: withholding GEMINI_API_KEY from release APK. Configure AI_PROXY_URL or app/google-services.json (or set ALLOW_UNPROXIED_RELEASE_KEY=true for trusted closed demos).")
+                }
+                ""
+            }
+            buildConfigField("String", "GEMINI_API_KEY", "\"$releaseGeminiKey\"")
         }
         debug {
             buildConfigField("String", "PRESAGE_API_KEY", "\"$presageApiKey\"")
+            buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+            buildConfigField("String", "AI_PROXY_URL", "\"$aiProxyUrl\"")
         }
     }
     compileOptions {
@@ -89,6 +151,7 @@ dependencies {
     // Local Storage (Room)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
 
     // Background notifications
     implementation(libs.androidx.work.runtime.ktx)

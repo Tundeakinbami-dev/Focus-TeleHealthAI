@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.focustelehealth.app.ai.HybridVitalsInterpreter
 import com.focustelehealth.app.ai.InferenceAuditRepository
 import com.focustelehealth.app.ai.InferenceModeManager
@@ -53,6 +54,13 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.getInstance(this)
         measurementRepo = MeasurementRepository(database.measurementDao(), preferencesRepo)
         firestoreSyncManager = FirestoreSyncManager()
+
+        // Automatically persist consolidated 30-second measurement to local Room database
+        sensorManager.onMeasurementCompleted = { reading ->
+            lifecycleScope.launch {
+                measurementRepo.recordReadingIfPermitted(reading)
+            }
+        }
 
         // Check camera permission
         val cameraGranted = ContextCompat.checkSelfPermission(

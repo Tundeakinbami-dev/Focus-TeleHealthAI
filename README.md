@@ -209,24 +209,29 @@ val breathingRate = metrics.breathing?.rateList?.lastOrNull()
    cd Focus-TeleHealthAI
    ```
 
-2. **Configure Presage API Key:**
-   Copy `local.properties.example` to `local.properties` and add your key:
+2. **Configure Presage & AI Credentials:**
+   Copy `local.properties.example` to `local.properties` and add your Presage key (and for debug evaluation, optionally a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)):
    ```properties
    PRESAGE_API_KEY=your_actual_presage_api_key_here
+   GEMINI_API_KEY=your_actual_gemini_api_key_here
+   # Recommended for release APKs — keeps GEMINI_API_KEY off the device:
+   # AI_PROXY_URL=https://your-deployed-proxy.a.run.app/analyze
    ```
-   *(Note: The application will run seamlessly in Demo Mode even if this key is omitted).*
+   *(Note: `release` builds automatically strip `GEMINI_API_KEY` and enforce HTTPS + R8 obfuscation. See [`backend/README.md`](backend/README.md) to deploy the included proxy server).*
 
-3. **Configure Firebase & App Check:**
+3. **Configure Firebase & App Check (for full Hybrid AI + Play Integrity + Firestore sync):**
    - Create a project in the [Firebase Console](https://console.firebase.google.com).
    - Register Android app with package name `com.focustelehealth.app`.
    - Download `google-services.json` and place it in the `/app` directory (see `app/google-services.example.json` for template).
    - Enable the **Google AI / Gemini Developer API** in Firebase Extensions.
    - Configure **Firebase App Check** with the Debug provider for development or Play Integrity for release.
 
-4. **Build the Application:**
+4. **Build Signed Release APK (for distribution):**
+   Copy `keystore.properties.example` to `keystore.properties` pointing to your `.jks` release keystore (never committed to Git), then run:
    ```bash
-   ./gradlew assembleDebug
+   ./gradlew assembleRelease
    ```
+   *(For local debug testing: `./gradlew assembleDebug`)*
 
 5. **Run Unit Tests:**
    ```bash

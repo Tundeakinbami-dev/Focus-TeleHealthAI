@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.focustelehealth.app.LanguageRoutingPolicyTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-24T07:38:20" hostname="CL2-T2-S11" time="0.006">
-  <properties/>
-  <testcase name="nonEnglishIsExplicitlyBlockedWhenStrictOfflineLockEnabled" classname="com.focustelehealth.app.LanguageRoutingPolicyTest" time="0.004"/>
-  <testcase name="nonEnglishRoutesToCloudWhenStrictLockDisabled" classname="com.focustelehealth.app.LanguageRoutingPolicyTest" time="0.001"/>
-  <testcase name="englishIsEligibleForOnDevice" classname="com.focustelehealth.app.LanguageRoutingPolicyTest" time="0.001"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

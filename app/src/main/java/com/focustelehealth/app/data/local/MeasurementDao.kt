@@ -19,8 +19,8 @@ interface MeasurementDao {
     fun getMeasurementsSince(sinceTimestamp: Long): Flow<List<MeasurementEntity>>
 
     @Query("DELETE FROM measurements WHERE id = :id")
-    suspend fun deleteById(id: Long)
+    suspend fun deleteById(id: Long): Int
 
     @Query("DELETE FROM measurements")
-    suspend fun clearAll()
+    suspend fun clearAll(): Int
 }

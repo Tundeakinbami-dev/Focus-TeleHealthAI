@@ -21,16 +21,38 @@ data class InterpretationResult(
 ) {
     companion object {
         fun createError(message: String, inferenceSource: String = "UNKNOWN"): InterpretationResult {
+            val cleanMessage = message.ifBlank {
+                "Focus Telehealth AI was unable to complete the analysis at this time."
+            }
+            val statusBadge = when (inferenceSource) {
+                "CONFIG_MISSING" -> "AI Setup Required"
+                "BLOCKED_BY_STRICT_LOCK", "ON_DEVICE_UNAVAILABLE" -> "Strict Lock Active"
+                else -> "Analysis Unavailable"
+            }
+            val actions = when (inferenceSource) {
+                "CONFIG_MISSING" -> listOf(
+                    "Add GEMINI_API_KEY in local.properties or place google-services.json in app/",
+                    "Rebuild and reinstall the app after configuring credentials"
+                )
+                "BLOCKED_BY_STRICT_LOCK", "ON_DEVICE_UNAVAILABLE" -> listOf(
+                    "Open Privacy Centre and disable Strict Offline On-Device Lock to permit Cloud Gemini",
+                    "Use English if your device has Google AICore (Gemini Nano) installed"
+                )
+                else -> listOf(
+                    "Verify your phone has an active Wi-Fi or mobile data connection",
+                    "Tap Retry Analysis or check Recent Inference Events in Privacy Centre"
+                )
+            }
             return InterpretationResult(
-                statusBadge = "Interpretation Unavailable",
-                plainMeaning = "Focus Telehealth AI was unable to complete the analysis at this time.",
-                necessaryActions = listOf("Verify your connection or device settings", "Try repeating the measurement in a well-lit area"),
+                statusBadge = statusBadge,
+                plainMeaning = cleanMessage,
+                necessaryActions = actions,
                 seekCareWarning = "If you are experiencing severe symptoms such as chest pain or breathing difficulty, seek emergency medical care immediately.",
                 measurementLimitations = "This tool is informational and not a diagnostic medical device.",
                 inferenceExplanation = "Request could not be processed ($inferenceSource).",
                 inferenceSource = inferenceSource,
                 isSuccess = false,
-                errorMessage = message
+                errorMessage = cleanMessage
             )
         }
     }

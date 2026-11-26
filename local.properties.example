@@ -1,4 +1,14 @@
 # Presage Technologies SmartSpectra SDK API Key
 # Obtain an API key from https://physiology.presagetech.com
-# For local evaluation only. Client-embedded keys should not be considered secure secret vaults.
 PRESAGE_API_KEY=YOUR_PRESAGE_API_KEY_HERE
+
+# Recommended for production / sharing: URL of your deployed backend proxy (HTTPS only)
+# Example: https://focus-ai-proxy-xxxxx.a.run.app/analyze
+AI_PROXY_URL=
+
+# Local debug-only fallback Gemini Developer API Key (from https://aistudio.google.com/apikey)
+# Automatically omitted from release builds unless ALLOW_UNPROXIED_RELEASE_KEY=true is set.
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE
+
+# Optional override for closed trusted test release APKs when no AI_PROXY_URL or google-services.json is configured
+ALLOW_UNPROXIED_RELEASE_KEY=false

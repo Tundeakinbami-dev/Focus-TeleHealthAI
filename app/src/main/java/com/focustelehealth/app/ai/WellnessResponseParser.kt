@@ -2,6 +2,7 @@ package com.focustelehealth.app.ai
 
 import com.focustelehealth.app.ai.model.InterpretationResult
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -31,7 +32,7 @@ object WellnessResponseParser {
             val actionsArray = jsonObject["necessaryActions"]?.jsonArray
             if (actionsArray != null) {
                 for (element in actionsArray) {
-                    val item = element.jsonPrimitive.content
+                    val item = element.jsonPrimitive.contentOrNull ?: element.toString()
                     if (item.isNotBlank()) actionsList.add(item)
                 }
             }

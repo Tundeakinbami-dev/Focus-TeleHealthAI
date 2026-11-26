@@ -7,8 +7,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.focustelehealth.app.ai.model.InferenceSourceType
 import com.focustelehealth.app.ai.model.InterpretationResult
 import com.focustelehealth.app.ui.theme.*
 
@@ -33,7 +33,8 @@ fun ExplainAndActBottomSheet(
     interpretationResult: InterpretationResult?,
     isLoading: Boolean,
     onDismiss: () -> Unit,
-    onAskCustomQuestion: (String) -> Unit
+    onAskCustomQuestion: (String) -> Unit,
+    onRetry: (() -> Unit)? = null
 ) {
     var customQuestion by remember { mutableStateOf("") }
 
@@ -54,14 +55,18 @@ fun ExplainAndActBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Explain & Act",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "$metricTitle: $metricValue $metricUnit",
-                        style = MaterialTheme.typography.bodyMedium.copy(color = SkyBluePrimary, fontWeight = FontWeight.SemiBold)
+                        text = "$metricTitle: $metricValue $metricUnit" +
+                            (confidencePct?.let { " • $it% conf." } ?: ""),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = SkyBluePrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     )
                 }
                 IconButton(onClick = onDismiss) {
@@ -88,7 +93,7 @@ fun ExplainAndActBottomSheet(
                     }
                 }
             } else if (interpretationResult != null) {
-                // Verified Inference Source Banner
+                // Verified Inference Source or Error Banner
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -97,42 +102,93 @@ fun ExplainAndActBottomSheet(
                     Text(
                         text = interpretationResult.statusBadge,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            color = SkyBluePrimary,
+                            color = if (interpretationResult.isSuccess) SkyBluePrimary else StatusDanger,
                             fontWeight = FontWeight.Bold
-                        )
+                        ),
+                        modifier = Modifier.weight(1f)
                     )
-                    val sourceType = if (interpretationResult.inferenceSource.contains("On-Device", ignoreCase = true)) {
-                        InferenceSourceType.ON_DEVICE
-                    } else {
-                        InferenceSourceType.IN_CLOUD
-                    }
-                    InferenceSourceBadge(source = sourceType)
+                    InferenceSourceBadge(result = interpretationResult)
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Plain Meaning
-                Text(
-                    text = "What This Observation Represents",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = TextSlateDark)
-                )
-                Text(
-                    text = interpretationResult.plainMeaning,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                if (!interpretationResult.isSuccess) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFEF2F2))
+                            .border(1.dp, Color(0xFFFECACA), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Why Analysis Could Not Complete",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = StatusDanger
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = interpretationResult.errorMessage ?: interpretationResult.plainMeaning,
+                                style = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFF7F1D1D))
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = interpretationResult.inferenceExplanation,
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextSlateMuted)
+                            )
+                            if (onRetry != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = onRetry,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusDanger),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, StatusDanger),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry Analysis", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Plain Meaning
+                    Text(
+                        text = "What This Observation Represents",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextSlateDark
+                        )
+                    )
+                    Text(
+                        text = interpretationResult.plainMeaning,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Safe Next Steps
                 Text(
-                    text = "Recommended Safe Next Steps",
+                    text = if (interpretationResult.isSuccess) "Recommended Safe Next Steps" else "How to Resolve",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = TextSlateDark)
                 )
                 Column(modifier = Modifier.padding(top = 4.dp)) {
                     interpretationResult.necessaryActions.forEach { action ->
                         Row(modifier = Modifier.padding(vertical = 3.dp)) {
-                            Text(text = "• ", fontWeight = FontWeight.Bold, color = SkyBluePrimary)
+                            Text(
+                                text = "• ",
+                                fontWeight = FontWeight.Bold,
+                                color = if (interpretationResult.isSuccess) SkyBluePrimary else StatusDanger
+                            )
                             Text(text = action, style = MaterialTheme.typography.bodyMedium.copy(color = TextSlateDark))
                         }
                     }
@@ -217,7 +273,7 @@ fun ExplainAndActBottomSheet(
                         .background(SkyBluePrimary)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Send,
+                        imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send Question",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
