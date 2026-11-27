@@ -161,6 +161,7 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    implementation("com.google.guava:guava:33.3.1-android")
 
     // Presage SmartSpectra SDK
     implementation(libs.presage.smartspectra)

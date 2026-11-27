@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.camera.view.PreviewView
 import com.focustelehealth.app.BuildConfig
 import com.presagetech.smartspectra.CameraSelection
+import com.presagetech.smartspectra.FrameTransform
 import com.presagetech.smartspectra.SmartSpectraConfig
 import com.presagetech.smartspectra.SmartSpectraSdk
 import com.presagetech.smartspectra.ValidationCode
@@ -38,9 +39,11 @@ class VitalsSensorManager(
 
     @Volatile
     private var sdk: SmartSpectraSdk? = null
+    private var cameraCaptureManager: AdaptiveCameraCaptureManager? = null
     private var initJob: Job? = null
     private var metricsJob: Job? = null
     private var startJob: Job? = null
+    private var stopJob: Job? = null
     private var countdownJob: Job? = null
 
     private val bufferLock = Any()
@@ -118,6 +121,17 @@ class VitalsSensorManager(
             MetricTypesProto.MetricType.BREATHING_RATE,
             MetricTypesProto.MetricType.CHEST_BREATHING,
             MetricTypesProto.MetricType.RESPIRATORY_LINE_LENGTH
+        )
+
+        private val FACE_TRACKING_ISSUE_CODES = setOf(
+            ValidationCode.NO_FACE_FOUND,
+            ValidationCode.FACE_NOT_CENTERED,
+            ValidationCode.FACE_NOT_FORWARD,
+            ValidationCode.FACE_SIZE_OUT_OF_RANGE,
+            ValidationCode.FACE_TOO_FAR,
+            ValidationCode.FACE_TOO_CLOSE,
+            ValidationCode.FACE_TOO_HIGH,
+            ValidationCode.FACE_TOO_LOW
         )
     }
 
@@ -220,13 +234,23 @@ class VitalsSensorManager(
                 currentValidationHint = hint
 
                 _sensorState.update { state ->
-                    if (state.validationCodeName == codeName && state.validationHint == hint) {
+                    val sawLowFps = state.sawLowFrameRateDuringScan ||
+                        validation.code == ValidationCode.FRAME_RATE_TOO_LOW
+                    val sawFaceIssue = state.sawFaceTrackingIssueDuringScan ||
+                        validation.code in FACE_TRACKING_ISSUE_CODES
+                    if (state.validationCodeName == codeName &&
+                        state.validationHint == hint &&
+                        state.sawLowFrameRateDuringScan == sawLowFps &&
+                        state.sawFaceTrackingIssueDuringScan == sawFaceIssue
+                    ) {
                         state
                     } else {
                         state.copy(
                             isValidationOk = isOk,
                             validationCodeName = codeName,
                             validationHint = hint,
+                            sawLowFrameRateDuringScan = sawLowFps,
+                            sawFaceTrackingIssueDuringScan = sawFaceIssue,
                             signalQuality = when (validation.code) {
                                 ValidationCode.OK -> "Good"
                                 ValidationCode.CAMERA_TUNING -> "Tuning"
@@ -323,8 +347,14 @@ class VitalsSensorManager(
                 latestReading = null,
                 isValidationOk = it.isDemoMode,
                 validationCodeName = if (it.isDemoMode) "OK" else "CAMERA_TUNING",
-                validationHint = if (it.isDemoMode) "Demo signal active" else "Starting camera & aligning sensor...",
+                validationHint = if (it.isDemoMode) "Demo signal active" else "Starting camera & optimizing light...",
                 signalQuality = if (it.isDemoMode) "Good" else "Tuning",
+                sawLowFrameRateDuringScan = false,
+                sawFaceTrackingIssueDuringScan = false,
+                measuredFps = null,
+                sceneLuminance = null,
+                exposureCompensationEv = 0,
+                hasAttemptedScan = false,
                 processingStatus = "Starting ${targetDuration}-second physiological scan..."
             )
         }
@@ -359,7 +389,8 @@ class VitalsSensorManager(
         startJob?.cancel()
         startJob = scope.launch {
             try {
-                // Ensure background SDK initialization finished cleanly before inspecting `sdk`
+                // Ensure any previous SDK stop and background initialization finished cleanly
+                stopJob?.join()
                 initJob?.join()
 
                 val activeSdk = sdk
@@ -374,13 +405,56 @@ class VitalsSensorManager(
                     return@launch
                 }
 
-                activeSdk.config.previewSurfaceProvider = previewView.surfaceProvider
                 activeSdk.config.requestedMetrics = FULL_REQUESTED_METRICS
 
-                try {
-                    activeSdk.useCamera(CameraSelection.Front)
-                } catch (e: Exception) {
-                    Log.w(TAG, "useCamera(Front) notice: ${e.message}")
+                val lifecycleOwner = previewView.context.findLifecycleOwner()
+                    ?: context.findLifecycleOwner()
+
+                val captureManager = if (lifecycleOwner != null) {
+                    activeSdk.config.previewSurfaceProvider = null
+                    val customInput = activeSdk.useCustomInput(FrameTransform.NONE)
+                    AdaptiveCameraCaptureManager(
+                        context = previewView.context,
+                        lifecycleOwner = lifecycleOwner,
+                        previewView = previewView,
+                        customInput = customInput,
+                        shouldRemeterFace = { !currentValidationOk },
+                        onTelemetryUpdate = { fps, luma, evIndex ->
+                            _sensorState.update { state ->
+                                if (state.measuredFps == fps &&
+                                    state.sceneLuminance == luma &&
+                                    state.exposureCompensationEv == evIndex
+                                ) {
+                                    state
+                                } else {
+                                    state.copy(
+                                        measuredFps = fps,
+                                        sceneLuminance = luma,
+                                        exposureCompensationEv = evIndex
+                                    )
+                                }
+                            }
+                        },
+                        onCameraError = { errMsg ->
+                            _sensorState.update { state ->
+                                state.copy(
+                                    sensorError = SensorError.CameraUnavailable(errMsg),
+                                    processingStatus = errMsg
+                                )
+                            }
+                        }
+                    ).also { manager ->
+                        cameraCaptureManager?.stop()
+                        cameraCaptureManager = manager
+                    }
+                } else {
+                    activeSdk.config.previewSurfaceProvider = previewView.surfaceProvider
+                    try {
+                        activeSdk.useCamera(CameraSelection.Front)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "useCamera(Front) notice: ${e.message}")
+                    }
+                    null
                 }
 
                 // Collect & buffer physiological metrics off the Main thread
@@ -393,6 +467,7 @@ class VitalsSensorManager(
 
                 prewarmPresageEndpoint()
                 startSdkWithResilience(activeSdk)
+                captureManager?.start()
 
                 startCountdownTimer(targetDuration)
             } catch (e: Exception) {
@@ -749,6 +824,7 @@ class VitalsSensorManager(
             it.copy(
                 isScanning = false,
                 isScanComplete = hasAnyMetric,
+                hasAttemptedScan = true,
                 scanTimeRemainingSeconds = 0,
                 scanProgress = if (hasAnyMetric) 1.0f else 0f,
                 latestReading = completedReading,
@@ -1012,11 +1088,15 @@ class VitalsSensorManager(
         startJob?.cancel()
         startJob = null
 
+        cameraCaptureManager?.stop()
+        cameraCaptureManager = null
+
         metricsJob?.cancel()
         metricsJob = null
 
         if (!_sensorState.value.isDemoMode && sdk != null) {
-            scope.launch(Dispatchers.Default) {
+            stopJob?.cancel()
+            stopJob = scope.launch(Dispatchers.Default) {
                 try {
                     sdk?.stop()
                 } catch (e: Exception) {

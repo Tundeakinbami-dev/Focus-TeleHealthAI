@@ -2,6 +2,7 @@ package com.focustelehealth.app.ui.screens.signalmonitor
 
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,7 +15,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -24,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.focustelehealth.app.sensing.SensorState
 import com.focustelehealth.app.sensing.SignalQualityAssessor
 import com.focustelehealth.app.sensing.WaveformTraceType
+import com.focustelehealth.app.sensing.findActivity
 import com.focustelehealth.app.ui.components.DemoBadge
 import com.focustelehealth.app.ui.components.LiveSignalGraph
 import com.focustelehealth.app.ui.components.MetricCard
@@ -41,9 +47,35 @@ fun SignalMonitorScreen(
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+
+    // Gently boost screen brightness during live camera scans to act as an even front fill-light
+    // for face detection and rPPG capture, restoring the user's setting as soon as scanning ends.
+    DisposableEffect(sensorState.isScanning, sensorState.isDemoMode) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        val previousBrightness = window?.attributes?.screenBrightness
+        if (window != null && sensorState.isScanning && !sensorState.isDemoMode) {
+            val lp = window.attributes
+            if (lp.screenBrightness < 0.85f) {
+                lp.screenBrightness = 0.85f
+                window.attributes = lp
+            }
+        }
+        onDispose {
+            if (window != null && previousBrightness != null) {
+                val lp = window.attributes
+                if (lp.screenBrightness != previousBrightness) {
+                    lp.screenBrightness = previousBrightness
+                    window.attributes = lp
+                }
+            }
+        }
+    }
+
     val previewView = remember(context) {
         PreviewView(context).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
 
@@ -146,7 +178,7 @@ fun SignalMonitorScreen(
             OutlinedCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp),
+                    .height(CameraPreviewHeight),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.outlinedCardColors(containerColor = Color.Black),
                 border = BorderStroke(1.dp, SurfaceBorder)
@@ -190,6 +222,32 @@ fun SignalMonitorScreen(
                         }
                     }
 
+                    // Face & Light Framing Guide during live camera scan
+                    if (sensorState.isScanning && !sensorState.isDemoMode) {
+                        val guideColor = if (sensorState.isValidationOk) {
+                            StatusSuccess.copy(alpha = 0.75f)
+                        } else {
+                            Color.White.copy(alpha = 0.55f)
+                        }
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val ovalW = size.width * 0.42f
+                            val ovalH = size.height * 0.54f
+                            val topLeft = Offset(
+                                x = (size.width - ovalW) / 2f,
+                                y = size.height * 0.11f
+                            )
+                            drawOval(
+                                color = guideColor,
+                                topLeft = topLeft,
+                                size = Size(ovalW, ovalH),
+                                style = Stroke(
+                                    width = 3.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                                )
+                            )
+                        }
+                    }
+
                     // Status Pill Overlay
                     Box(
                         modifier = Modifier
@@ -211,6 +269,39 @@ fun SignalMonitorScreen(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
+                    }
+
+                    // Live FPS & Adaptive Light Telemetry Pill
+                    if (sensorState.isScanning && !sensorState.isDemoMode && (sensorState.measuredFps != null || sensorState.sceneLuminance != null)) {
+                        val fpsText = sensorState.measuredFps?.let { "${it} FPS" } ?: "-- FPS"
+                        val luma = sensorState.sceneLuminance
+                        val lightText = when {
+                            luma == null -> ""
+                            luma < 85 -> " • Low Light"
+                            luma > 205 -> " • Bright"
+                            else -> " • Light OK"
+                        }
+                        val evText = if (sensorState.exposureCompensationEv != 0) {
+                            val sign = if (sensorState.exposureCompensationEv > 0) "+" else ""
+                            " ($sign${sensorState.exposureCompensationEv} EV)"
+                        } else {
+                            ""
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x99000000))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "$fpsText$lightText$evText",
+                                color = if ((sensorState.measuredFps ?: 0) >= 25) StatusSuccess else Color(0xFFFDE68A),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     // Live Validation Hint Overlay when scanning & non-OK
@@ -288,6 +379,80 @@ fun SignalMonitorScreen(
             }
         }
 
+        // Empty Scan Diagnostic Banner (when a scan finished with no metrics recorded)
+        if (!sensorState.isScanning &&
+            !sensorState.isScanComplete &&
+            sensorState.hasAttemptedScan &&
+            !sensorState.isDemoMode &&
+            sensorState.sensorError == null
+        ) {
+            item(key = "no_measurement_recorded") {
+                val diagnosticHints = buildList {
+                    if (sensorState.sawLowFrameRateDuringScan || (sensorState.measuredFps != null && sensorState.measuredFps < 25)) {
+                        add("• Camera frame rate was too low (${sensorState.measuredFps ?: "<25"} FPS) — face a bright steady light source so exposure stays fast.")
+                    }
+                    if (sensorState.sawFaceTrackingIssueDuringScan) {
+                        add("• Face was not consistently detected — center your face inside the dashed oval guide with eyes & forehead uncovered.")
+                    }
+                    if (sensorState.sceneLuminance != null && sensorState.sceneLuminance < 95) {
+                        add("• Face region appeared dim (luma ${sensorState.sceneLuminance}/255) — avoid bright windows behind you.")
+                    }
+                    if (isEmpty()) {
+                        add("• No stable optical signal locked — keep your face centered in the oval guide and hold still for the full scan.")
+                    }
+                }
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.outlinedCardColors(containerColor = StatusWarning.copy(alpha = 0.12f)),
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = StatusWarning,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "No Measurement Recorded",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = StatusWarning
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = diagnosticHints.joinToString("\n"),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = TextSlateDark
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onStartScan(previewView) },
+                                colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Retry Scan", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onLoadDemoVitals,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Try Demo Mode", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 30-Second Progress Indicator during active scan
         if (sensorState.isScanning) {
             item(key = "scan_progress") {
@@ -348,33 +513,78 @@ fun SignalMonitorScreen(
         // Measurement Completed Banner
         if (sensorState.isScanComplete) {
             item(key = "scan_complete") {
+                val missingPulse = !sensorState.isDemoMode && sensorState.latestReading?.pulseBpm == null
+                val missingHrv = !sensorState.isDemoMode && sensorState.latestReading?.hrvRmssdMs == null
+                val hasPartialCardioMissing = missingPulse || missingHrv
+
+                val bannerColor = if (hasPartialCardioMissing) StatusWarning else StatusSuccess
+                val bannerTitle = when {
+                    missingPulse && missingHrv -> "Partial Capture — Pulse & HRV Unavailable"
+                    missingPulse -> "Partial Capture — Pulse Rate Unavailable"
+                    missingHrv -> "Partial Capture — HRV Unavailable"
+                    else -> "Measurement Captured!"
+                }
+                val bannerBody = if (!hasPartialCardioMissing) {
+                    "Consolidated vitals ready. Tap any card below for AI Explain & Act."
+                } else {
+                    val reasons = buildList {
+                        val lowFps = sensorState.sawLowFrameRateDuringScan ||
+                            sensorState.validationCodeName == "FRAME_RATE_TOO_LOW"
+                        val faceIssue = sensorState.sawFaceTrackingIssueDuringScan ||
+                            sensorState.validationCodeName in setOf(
+                                "NO_FACE_FOUND",
+                                "FACE_NOT_CENTERED",
+                                "FACE_NOT_FORWARD",
+                                "FACE_SIZE_OUT_OF_RANGE",
+                                "FACE_TOO_FAR",
+                                "FACE_TOO_CLOSE",
+                                "FACE_TOO_HIGH",
+                                "FACE_TOO_LOW"
+                            )
+                        if (lowFps) {
+                            add("• Camera frame rate dropped below 25 FPS (FRAME_RATE_TOO_LOW) — scan in brighter, even front lighting so auto-exposure stays fast.")
+                        }
+                        if (faceIssue) {
+                            add("• Face lock was lost or out of range — keep your face clearly visible and centered in the upper frame while keeping shoulders/chest in view.")
+                        }
+                        if (!lowFps && !faceIssue) {
+                            add("• Optical cardio signal did not lock — face a light source directly, keep your face well-lit in the upper frame, and hold still for the full scan.")
+                        }
+                        if (missingHrv && !missingPulse && sensorState.scanDurationSeconds < 60) {
+                            add("• Optical HRV requires a continuous pulse trace; try holding still or switching to 60s (Full SDK HRV).")
+                        }
+                    }
+                    reasons.joinToString("\n")
+                }
+
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.outlinedCardColors(containerColor = StatusSuccess.copy(alpha = 0.1f)),
-                    border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.4f))
+                    colors = CardDefaults.outlinedCardColors(containerColor = bannerColor.copy(alpha = 0.1f)),
+                    border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.45f))
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CheckCircle,
+                            imageVector = if (hasPartialCardioMissing) Icons.Default.Warning else Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = StatusSuccess,
+                            tint = bannerColor,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = "Measurement Captured!",
+                                text = bannerTitle,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                color = StatusSuccess
+                                color = bannerColor
                             )
                             Text(
-                                text = "Consolidated vitals ready. Tap any card below for AI Explain & Act.",
+                                text = bannerBody,
                                 fontSize = 11.sp,
+                                lineHeight = 15.sp,
                                 color = TextSlateMuted
                             )
                         }

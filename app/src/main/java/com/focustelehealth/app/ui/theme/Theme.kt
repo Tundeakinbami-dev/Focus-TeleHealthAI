@@ -6,6 +6,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+val CameraPreviewHeight = 380.dp
 
 private val LightColorScheme = lightColorScheme(
     primary = SkyBluePrimary,

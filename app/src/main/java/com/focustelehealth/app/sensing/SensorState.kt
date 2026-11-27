@@ -19,5 +19,11 @@ data class SensorState(
     val validationCodeName: String = "STANDBY",
     val validationHint: String = "",
     val elapsedScanSeconds: Int = 0,
-    val scanDurationSeconds: Int = 30
+    val scanDurationSeconds: Int = 30,
+    val sawLowFrameRateDuringScan: Boolean = false,
+    val sawFaceTrackingIssueDuringScan: Boolean = false,
+    val measuredFps: Int? = null,
+    val sceneLuminance: Int? = null,
+    val exposureCompensationEv: Int = 0,
+    val hasAttemptedScan: Boolean = false
 )
